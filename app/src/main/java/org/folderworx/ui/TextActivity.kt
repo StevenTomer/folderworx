@@ -332,6 +332,7 @@ private fun TextScreen(model: TextModel, close: () -> Unit) {
                         typefaceText = Typeface.MONOSPACE
                         typefaceLineNumber = Typeface.MONOSPACE
                         setTextSize(14f)
+                        setLineNumberMarginLeft(8 * resources.displayMetrics.density)
                         // Guessing the next word is not wanted in a plain text editor.
                         getComponent(io.github.rosemoe.sora.widget.component.EditorAutoCompletion::class.java).isEnabled = false
                         subscribeAlways(ContentChangeEvent::class.java) { e ->

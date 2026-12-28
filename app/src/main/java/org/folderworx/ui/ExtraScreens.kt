@@ -176,7 +176,7 @@ fun CompareOptionsDialog(model: BrowserModel, close: () -> Unit) {
     }
 }
 
-private fun where(l: Location, model: BrowserModel) = trail(l).filter { model.graph.volumes.volumeOf(l)?.location?.contains(it) ?: true }.joinToString(" › ") { nameOf(it, model) }
+private fun where(l: Location, model: BrowserModel) = shownTrail(l, model).joinToString(" › ") { nameOf(it, model) }
 
 @Composable
 fun CompareScreen(model: BrowserModel, prefs: Prefs, job: CompareJob, close: () -> Unit) {

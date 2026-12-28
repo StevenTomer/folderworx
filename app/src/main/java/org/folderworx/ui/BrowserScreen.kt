@@ -342,6 +342,13 @@ fun titleOf(p: Place, model: BrowserModel): String = when (p) {
 fun trail(l: Location): List<Location> =
     if (l.scheme != Location.ARCHIVE) l.ancestry() else trail(ArchiveFileSystem.container(l).let { it.parent ?: it }) + l.ancestry()
 
+/** Without the system folders above a storage volume, which mean nothing to anyone. */
+fun shownTrail(l: Location, model: BrowserModel): List<Location> {
+    val all = trail(l)
+    val volume = all.lastOrNull { it.isLocal }?.let { model.graph.volumes.volumeOf(it) }?.location
+    return all.filter { !it.isLocal || volume == null || volume.contains(it) }
+}
+
 fun nameOf(l: Location, model: BrowserModel): String = if (l.scheme == Location.ARCHIVE && l.isRoot) ArchiveFileSystem.container(l).name else
     model.graph.volumes.volumeOf(l)?.takeIf { it.location == l }?.name
         ?: if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) driveName(model.graph.context, l) else "/" else l.name
@@ -438,8 +445,7 @@ private fun Breadcrumbs(model: BrowserModel, pane: PaneModel, drop: (DragAndDrop
             val folder = pane.folder
             if (folder == null) Text(titleOf(pane.place, model), Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleSmall)
             else {
-                val root = model.graph.volumes.volumeOf(folder)?.location
-                val steps = trail(folder).filter { root == null || root.contains(it) }
+                val steps = shownTrail(folder, model)
                 steps.forEachIndexed { i, l ->
                     if (i > 0) Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(

@@ -36,9 +36,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Windows and Samba shares, SMB 2 and 3. The first part of a path is the share's name. */
-class SmbFileSystem(private val servers: ServerDirectory) : FileSystem {
+class SmbFileSystem(private val servers: ServerDirectory, private val timeout: Long = 30) : FileSystem {
     private val client by lazy {
-        SMBClient(SmbConfig.builder().withTimeout(30, TimeUnit.SECONDS).withSoTimeout(60, TimeUnit.SECONDS).withDfsEnabled(true).build())
+        SMBClient(SmbConfig.builder().withTimeout(timeout, TimeUnit.SECONDS).withSoTimeout(60, TimeUnit.SECONDS).withDfsEnabled(true).build())
     }
     private val sessions = ConcurrentHashMap<String, Session>()
     private val locks = ConcurrentHashMap<String, Any>()
@@ -162,6 +162,11 @@ class SmbFileSystem(private val servers: ServerDirectory) : FileSystem {
         path, access, EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL), SMB2ShareAccess.ALL, how, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
     )
 
+    /** Says goodbye only while somebody is listening. Otherwise it would wait for an answer until the timeout. */
+    private fun File.finish() {
+        if (diskShare.treeConnect.session.connection.isConnected) close() else throw IOException("Lost the connection to the server.")
+    }
+
     override fun open(location: Location, write: Boolean): FileHandle {
         val access = if (write) EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE) else EnumSet.of(AccessMask.GENERIC_READ)
         val file = onShare(location) { s, p -> openFile(s, p, access, SMB2CreateDisposition.FILE_OPEN) }
@@ -174,7 +179,7 @@ class SmbFileSystem(private val servers: ServerDirectory) : FileSystem {
             }
             override fun truncate(size: Long) = translate(location) { file.setLength(size) }
             override fun sync() = translate(location) { file.flush() }
-            override fun close() = translate(location) { file.close() }
+            override fun close() = translate(location) { file.finish() }
         }
     }
 
@@ -182,7 +187,7 @@ class SmbFileSystem(private val servers: ServerDirectory) : FileSystem {
         val file = onShare(location) { s, p -> openFile(s, p, EnumSet.of(AccessMask.GENERIC_READ), SMB2CreateDisposition.FILE_OPEN) }
         return object : FilterInputStream(file.inputStream) {
             override fun read(b: ByteArray, off: Int, len: Int) = translate(location) { super.read(b, off, len) }
-            override fun close() { runCatching { super.close() }; translate(location) { file.close() } }
+            override fun close() { runCatching { super.close() }; translate(location) { file.finish() } }
         }
     }
 
@@ -190,7 +195,7 @@ class SmbFileSystem(private val servers: ServerDirectory) : FileSystem {
         val file = onShare(location) { s, p -> openFile(s, p, EnumSet.of(AccessMask.GENERIC_WRITE), SMB2CreateDisposition.FILE_OVERWRITE_IF) }
         return object : FilterOutputStream(file.outputStream) {
             override fun write(b: ByteArray, off: Int, len: Int) = translate(location) { out.write(b, off, len) }
-            override fun close() = translate(location) { try { out.close() } finally { file.close() } }
+            override fun close() = translate(location) { try { if (file.diskShare.treeConnect.session.connection.isConnected) out.close() } finally { file.finish() } }
         }
     }
 

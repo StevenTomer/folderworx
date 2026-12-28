@@ -59,7 +59,7 @@ class FileSystemContractTest(private val kind: String) {
     }
 
     private val sftp = SftpFileSystem(TestServers)
-    private val smb = SmbFileSystem(TestServers)
+    private val smb = SmbFileSystem(TestServers, timeout = 5)
     private val local = LocalFileSystem()
     private val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
 
@@ -153,6 +153,48 @@ class FileSystemContractTest(private val kind: String) {
         val sum = { b: ByteArray -> MessageDigest.getInstance("SHA-256").digest(b).toList() }
         assertEquals(sum(big), sum(local.input(here.child("back").child("tree").child("big.bin")).use { it.readBytes() }))
         assertEquals(20, local.listAll(here.child("back").child("tree").child("in")).size)
+    }
+
+    @Test fun aLostConnectionLosesNothing() = test { fs, dir ->
+        assumeTrue(kind != "local")
+        val here = Location.local(Files.createTempDirectory("fwx").toString())
+        val data = Random(3).nextBytes(8_000_000)
+        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority) }
+        fun cut(after: Long) = object : Control {
+            var cut = false
+            override fun progress(p: org.folderworx.ops.Progress) { if (!cut && p.bytes > after) { cut = true; drop() } }
+        }
+        // Sending: the source stays, and nothing half done carries the real name.
+        val a = here.child("a.bin")
+        local.put(a, data)
+        val up = Transfer(vfs, cut(3_000_000)).move(listOf(a), dir)
+        assertEquals(1, up.failures.size)
+        assertEquals(8_000_000, local.stat(a)!!.size)
+        assertNull(fs.stat(dir.child("a.bin")))
+        // It works again by itself, without signing in anew.
+        assertEquals(emptyList<Any>(), Transfer(vfs, object : Control {}).move(listOf(a), dir).failures)
+        assertNull(local.stat(a))
+        // Fetching
+        val down = Transfer(vfs, cut(3_000_000)).move(listOf(dir.child("a.bin")), here)
+        assertEquals(1, down.failures.size)
+        assertEquals(8_000_000, fs.stat(dir.child("a.bin"))!!.size)
+        assertNull(local.stat(a))
+        assertEquals(emptyList<String>(), local.listAll(here).map { it.name })
+    }
+
+    @Test fun cancellingAMoveKeepsTheSource() = test { fs, dir ->
+        assumeTrue("on one disk a move is only a rename", kind != "local")
+        val here = Location.local(Files.createTempDirectory("fwx").toString())
+        val a = here.child("a.bin")
+        local.put(a, ByteArray(6_000_000))
+        val stop = object : Control {
+            var stop = false
+            override fun progress(p: org.folderworx.ops.Progress) { if (p.bytes > 2_000_000) stop = true }
+            override fun checkpoint() { if (stop) throw java.util.concurrent.CancellationException() }
+        }
+        assertTrue(runCatching { Transfer(vfs, stop).move(listOf(a), dir) }.exceptionOrNull() is java.util.concurrent.CancellationException)
+        assertEquals(6_000_000, local.stat(a)!!.size)
+        assertEquals(emptyList<String>(), fs.listAll(dir).map { it.name })
     }
 
     @Test fun signIn() {

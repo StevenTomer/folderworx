@@ -22,6 +22,7 @@ import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.ArchiveLocked
 import org.folderworx.compare.SyncPlan
 import org.folderworx.data.BUILT_IN
+import org.folderworx.data.Volumes
 import org.folderworx.integration.AppChoice
 import org.folderworx.integration.Mime
 import org.folderworx.net.ConnectionQuestion
@@ -90,7 +91,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     private var begun = false
 
     /** Called once the settings are known. */
-    fun begin(m: Mode, at: Location?) {
+    fun begin(m: Mode, place: Location?) {
+        val at = place?.let(Volumes::real)
         if (begun) {
             if (at != null) pane.go(Place.Folder(at))
             return
@@ -452,7 +454,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 
     /** Goes to a typed path or address. */
     fun goTo(text: String) {
-        val l = Location.parse(text.trim())
+        val l = Location.parse(text.trim())?.let(Volumes::real)
         if (l == null) {
             say("That is not a path this app understands.")
             return

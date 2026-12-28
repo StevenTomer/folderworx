@@ -35,7 +35,7 @@ class ServersProvider : DocumentsProvider() {
             add(Root.COLUMN_ROOT_ID, s.id)
             add(Root.COLUMN_DOCUMENT_ID, s.at(s.start).toString())
             add(Root.COLUMN_TITLE, s.name)
-            add(Root.COLUMN_SUMMARY, "FolderWorX")
+            add(Root.COLUMN_SUMMARY, listOfNotNull(if (s.scheme == Location.SMB) "Windows share" else "SFTP", s.user.ifEmpty { null }, "FolderWorX").joinToString(", "))
             add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
             add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD)
         }

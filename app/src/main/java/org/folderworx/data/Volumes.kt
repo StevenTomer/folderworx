@@ -30,6 +30,14 @@ class Volumes(private val context: Context) {
 
     companion object {
         val internal get() = Location.local(Environment.getExternalStorageDirectory().path)
+        /** Other names Android has for the internal storage lead to the usual one. */
+        fun real(l: Location): Location {
+            if (!l.isLocal) return l
+            for (alias in listOf("/sdcard", "/mnt/sdcard", "/storage/self/primary"))
+                if (l.path == alias || l.path.startsWith("$alias/")) return Location.local(internal.path + l.path.removePrefix(alias))
+            return l
+        }
+
         fun hasAccess() = Environment.isExternalStorageManager()
     }
 }
