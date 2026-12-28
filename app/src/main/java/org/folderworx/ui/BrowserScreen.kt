@@ -117,6 +117,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -305,7 +307,7 @@ private fun TopRow(pane: PaneModel, openMenu: (() -> Unit)?) {
             Box(Modifier.weight(1f)) {
                 if (pane.query.isEmpty()) Text("Search files", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 BasicTextField(
-                    pane.query, pane::type, Modifier.fillMaxWidth().focusRequester(field), singleLine = true,
+                    pane.query, pane::type, Modifier.fillMaxWidth().focusRequester(field).semantics { contentDescription = "Search files" }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
