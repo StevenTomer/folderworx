@@ -55,21 +55,23 @@ object TestServers : ServerDirectory {
 @RunWith(Parameterized::class)
 class FileSystemContractTest(private val kind: String) {
     companion object {
-        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "smb", "smb guest")
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "smb", "smb guest", "device")
     }
 
     private val sftp = SftpFileSystem(TestServers)
     private val smb = SmbFileSystem(TestServers, timeout = 5)
     private val local = LocalFileSystem()
     private val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
+    private val device by lazy { Pair2(Files.createTempDirectory("fwx").toString()).also { vfs.register(Location.PEER, it.fs) } }
 
     private fun test(block: (FileSystem, Location) -> Unit) {
-        if (kind != "local") assumeTrue("needs the test server", TestServers.available)
+        if (kind != "local" && kind != "device") assumeTrue("needs the test server", TestServers.available)
         if (kind == "sftp") TestServers.trust(sftp)
         val parent = when (kind) {
             "local" -> Location.local(Files.createTempDirectory("fwx").toString())
             "sftp" -> sftp.home("sftp").child("files")
             "smb" -> TestServers.smb.at("/media")
+            "device" -> device.at("/Internal storage")
             else -> TestServers.guest.at("/public")
         }
         val fs = vfs[parent]
@@ -159,7 +161,7 @@ class FileSystemContractTest(private val kind: String) {
         assumeTrue(kind != "local")
         val here = Location.local(Files.createTempDirectory("fwx").toString())
         val data = Random(3).nextBytes(8_000_000)
-        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority) }
+        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority); if (kind == "device") device.raw.last().close() }
         fun cut(after: Long) = object : Control {
             var cut = false
             override fun progress(p: org.folderworx.ops.Progress) { if (!cut && p.bytes > after) { cut = true; drop() } }

@@ -40,6 +40,8 @@ data class Location(val scheme: String, val authority: String, val path: String)
         const val SMB = "smb"
         const val SFTP = "sftp"
         const val SAF = "saf"
+        /** Another device running FolderWorX. */
+        const val PEER = "peer"
         const val ARCHIVE = "archive"
 
         fun local(path: String) = Location(LOCAL, "", normalize(path))
