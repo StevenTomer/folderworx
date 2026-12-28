@@ -58,7 +58,11 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
         val who = if (server.isGuest) AuthenticationContext.guest()
         else AuthenticationContext(server.user, secrets.password.toCharArray(), server.domain)
         try {
-            connection.authenticate(who).also { sessions[id] = it }
+            connection.authenticate(who).also {
+                // Guests have no secret to sign with. Old servers, many routers among them, refuse what a guest signs.
+                if (it.isGuest || it.isAnonymous) it.sessionContext.apply { setSessionKey(null); setSigningKey(null) }
+                sessions[id] = it
+            }
         } catch (e: Exception) {
             runCatching { connection.close(true) }
             throw when ((e as? SMBApiException)?.status) {

@@ -72,7 +72,7 @@ class CompareJob(val left: Location, val right: Location, val byContent: Boolean
 
 data class Message(val text: String, val undo: Work? = null)
 
-class BrowserModel(app: Application) : AndroidViewModel(app) {
+class BrowserModel(app: Application, private val state: androidx.lifecycle.SavedStateHandle) : AndroidViewModel(app) {
     val graph = (app as FolderWorX).graph
     var mode: Mode = Mode.Browse
         private set
@@ -100,6 +100,11 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         begun = true
         mode = m
         tabs += newPane(at?.let { Place.Folder(it) } ?: if (m is Mode.SaveHere) PaneModel.internal else PaneModel.start(graph))
+        if (m is Mode.Browse) {
+            // Android may close the app while another one is on screen. Coming back should not lose the place.
+            if (at == null) state.get<android.os.Bundle>("place")?.getStringArrayList("trail")?.let(tabs[0]::restore)
+            state.setSavedStateProvider("place") { android.os.Bundle().apply { putStringArrayList("trail", tabs[tab].save()) } }
+        }
         viewModelScope.launch { graph.jobs.changes.collect { dirs -> panes().forEach { it.changed(dirs) } } }
         viewModelScope.launch {
             graph.jobs.finished.collect { job ->
@@ -450,6 +455,16 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavorite(l: Location) {
         val now = graph.prefs.value?.favorites.orEmpty()
         graph.scope.launch { graph.settings.setFavorites(if (l in now) now - l else now + l) }
+        say(if (l in now) "Removed from favorites" else "Added to favorites")
+    }
+
+    /** A favorite can be a folder or a single file. */
+    fun openFavorite(activity: Activity, l: Location) {
+        viewModelScope.launch {
+            // Whatever goes wrong here, the folder view explains it better.
+            val e = withContext(Dispatchers.IO) { runCatching { graph.vfs.stat(l) }.getOrNull() }
+            if (e == null || e.isDir) pane.go(Place.Folder(l)) else open(activity, e)
+        }
     }
 
     /** Goes to a typed path or address. */

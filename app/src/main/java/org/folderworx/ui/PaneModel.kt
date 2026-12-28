@@ -59,8 +59,9 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
     var trashed by mutableStateOf<List<Trashed>>(emptyList()); private set
 
     private var all: List<Entry> = emptyList()
-    private val history = ArrayDeque<Place>()
-    private val future = ArrayDeque<Place>()
+    // Observable, because the Back button must know at once whether there is somewhere to go.
+    private val history = androidx.compose.runtime.mutableStateListOf<Place>()
+    private val future = androidx.compose.runtime.mutableStateListOf<Place>()
     val scroll = HashMap<Place, Pair<Int, Int>>()
 
     private var loadJob: Job? = null
@@ -70,7 +71,8 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
     private var observed: Job? = null
 
     val folder get() = (place as? Place.Folder)?.location
-    val canGoBack get() = history.isNotEmpty()
+    /** Without a history, Back climbs to the folder above, and from the top to the start screen. */
+    val canGoBack get() = history.isNotEmpty() || above() != null
     val canGoForward get() = future.isNotEmpty()
     /** Searching, or a filter used on the start screen, shows results instead of the place itself. */
     val showsHits get() = query.isNotBlank() || place == Place.Home && filter.active
@@ -93,7 +95,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
             return
         }
         if (remember) {
-            history.addLast(place)
+            history.add(place)
             future.clear()
         }
         moveTo(to)
@@ -116,20 +118,46 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
         when {
             selection.isNotEmpty() -> selection = emptySet()
             query.isNotEmpty() || filter.active -> clearSearch()
-            history.isNotEmpty() -> {
-                future.addLast(place)
-                moveTo(history.removeLast())
+            else -> {
+                val to = if (history.isNotEmpty()) history.removeAt(history.lastIndex) else above() ?: return false
+                future.add(place)
+                moveTo(to)
             }
-            else -> return false
         }
         return true
     }
 
     fun forward() {
-        future.removeLastOrNull()?.let {
-            history.addLast(place)
-            moveTo(it)
+        if (future.isEmpty()) return
+        val to = future.removeAt(future.lastIndex)
+        history.add(place)
+        moveTo(to)
+    }
+
+    private fun above(): Place? {
+        val at = when (val p = place) {
+            Place.Home -> return null
+            Place.Bin -> return Place.Home
+            is Place.Folder -> p.location
         }
+        // The app was set to start here, so this is where it ends.
+        if (at == prefs()?.startFolder) return null
+        if (graph.volumes.volumeOf(at)?.location == at) return Place.Home
+        val up = if (at.scheme == Location.ARCHIVE && at.isRoot) org.folderworx.archive.ArchiveFileSystem.container(at).parent else at.parent
+        return up?.let { Place.Folder(it) } ?: Place.Home
+    }
+
+    /** Where this pane is and how it got there, to pick up again after Android has closed the app. */
+    fun save(): ArrayList<String> = (history.takeLast(50) + place).mapTo(ArrayList()) {
+        when (it) { Place.Home -> "home"; Place.Bin -> "bin"; is Place.Folder -> it.location.toString() }
+    }
+
+    fun restore(saved: List<String>) {
+        val places = saved.mapNotNull { if (it == "home") Place.Home else if (it == "bin") Place.Bin else Location.parse(it)?.let { l -> Place.Folder(l) } }
+        if (places.isEmpty()) return
+        history.clear()
+        history += places.dropLast(1)
+        if (places.last() != place) moveTo(places.last())
     }
 
     fun refresh() {

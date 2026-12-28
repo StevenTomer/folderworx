@@ -61,6 +61,9 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
@@ -180,7 +183,7 @@ fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
                 val fixedSidebar = total >= 700.dp
                 val drop: (DragAndDropEvent, Location) -> Boolean = { e, to -> dropped(model, activity, e, to) }
                 val sidebar: @Composable () -> Unit = {
-                    Sidebar(model, prefs, drop, onSettings = { settings = true }) { scope.launch { drawer.close() } }
+                    Sidebar(model, prefs, activity, drop, onSettings = { settings = true }) { scope.launch { drawer.close() } }
                 }
                 BackHandler(model.pane.canGoBack || model.pane.selection.isNotEmpty() || model.pane.query.isNotEmpty() || model.pane.filter.active || typing) {
                     if (typing) focus.clearFocus() else model.pane.back()
@@ -238,7 +241,7 @@ private fun Main(
                 true
             },
     ) {
-        TopRow(model.pane, openMenu)
+        TopRow(model.pane, openMenu, if (openMenu == null && model.mode is Mode.Browse) model else null)
         when (val m = model.mode) {
             is Mode.Pick -> Banner(if (m.multiple) "Choose files" else "Choose a file")
             is Mode.SaveHere -> Banner(if (m.uris.size == 1) "Choose a folder to save the file in" else "Choose a folder to save ${m.uris.size} files in")
@@ -269,7 +272,7 @@ private fun Main(
                     Mode.Browse -> when {
                         model.pane.place == Place.Bin -> BinBar(model)
                         model.second != null -> TwoPaneBar(model, activity)
-                        model.pane.selection.isNotEmpty() -> SelectionBar(model, activity)
+                        model.pane.selection.isNotEmpty() -> SelectionBar(model, activity, prefs.favorites)
                         else -> NormalBar(model, prefs)
                     }
                 }
@@ -291,7 +294,7 @@ private fun Banner(text: String) = Surface(color = MaterialTheme.colorScheme.pri
 }
 
 @Composable
-private fun TopRow(pane: PaneModel, openMenu: (() -> Unit)?) {
+private fun TopRow(pane: PaneModel, openMenu: (() -> Unit)?, panes: BrowserModel?) {
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -315,6 +318,11 @@ private fun TopRow(pane: PaneModel, openMenu: (() -> Unit)?) {
                 )
             }
             if (pane.query.isNotEmpty()) IconButton({ pane.clearSearch(); focus.clearFocus() }) { Icon(Icons.Default.Close, "Clear search") }
+        }
+        // A wide screen has room for this next to the search box. On a phone it is under More.
+        if (panes != null) IconButton({ panes.toggleTwoPanes() }) {
+            val on = panes.second != null
+            Icon(Icons.Default.VerticalSplit, if (on) "One folder" else "Two folders", tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -362,7 +370,7 @@ private fun PaneView(
 ) {
     val edge = if (active == true) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier
     Column(modifier.then(edge)) {
-        Breadcrumbs(model, pane, drop)
+        Breadcrumbs(model, prefs, pane, drop)
         if (active != false) FilterChips(model, pane)
         val folder = pane.folder
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (folder != null) Modifier.dropTarget(folder, drop) else Modifier)) {
@@ -419,7 +427,7 @@ private fun PaneView(
                             onOpen = { focus.clearFocus(); model.open(activity, it) },
                             onSelect = { s -> if (model.mode is Mode.Browse) pane.selection = s else if ((model.mode as? Mode.Pick)?.multiple == true) pane.selection = s },
                             onDrop = drop,
-                            header = if (at == Place.Home && !hits) ({ HomeHeader(model, prefs, shortcuts) }) else null,
+                            header = if (at == Place.Home && !hits) ({ HomeHeader(model, prefs, activity, shortcuts) }) else null,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -439,7 +447,7 @@ private fun Notice(text: String, modifier: Modifier, button: String = "Try again
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Breadcrumbs(model: BrowserModel, pane: PaneModel, drop: (DragAndDropEvent, Location) -> Boolean) {
+private fun Breadcrumbs(model: BrowserModel, prefs: Prefs, pane: PaneModel, drop: (DragAndDropEvent, Location) -> Boolean) {
     val scroll = rememberScrollState()
     Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ pane.back() }, enabled = pane.canGoBack || pane.showsHits || pane.selection.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
@@ -459,6 +467,12 @@ private fun Breadcrumbs(model: BrowserModel, pane: PaneModel, drop: (DragAndDrop
                             .heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 12.dp),
                     )
                 }
+            }
+        }
+        pane.folder?.let { f ->
+            val on = f in prefs.favorites
+            IconButton({ model.toggleFavorite(f) }) {
+                Icon(if (on) Icons.Default.Star else Icons.Default.StarBorder, if (on) "Remove from favorites" else "Add to favorites", tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (pane.canGoForward) IconButton({ pane.forward() }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward") }
@@ -561,7 +575,7 @@ private fun PaneModel.properties(model: BrowserModel, l: Location) {
 }
 
 @Composable
-private fun SelectionBar(model: BrowserModel, activity: Activity) = Row(Modifier.fillMaxWidth()) {
+private fun SelectionBar(model: BrowserModel, activity: Activity, favorites: List<Location>) = Row(Modifier.fillMaxWidth()) {
     val pane = model.pane
     val s = pane.selected
     val files = s.isNotEmpty() && s.none { it.isDir }
@@ -582,7 +596,7 @@ private fun SelectionBar(model: BrowserModel, activity: Activity) = Row(Modifier
         entry("Properties") { model.dialog = Dialog.Properties(s) }
         entry("Select all") { pane.selectAll() }
         entry("Select none") { pane.selection = emptySet() }
-        if (s.size == 1 && s[0].isDir) entry("Add to favorites") { model.toggleFavorite(s[0].location) }
+        if (s.size == 1) entry(if (s[0].location in favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(s[0].location); pane.selection = emptySet() }
         entry("Copy or move using two folders", pane.folder != null) { model.toggleTwoPanesKeeping() }
     }
 }

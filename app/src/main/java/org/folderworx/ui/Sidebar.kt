@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -66,7 +67,7 @@ fun rememberVolumes(model: BrowserModel): List<Volume> {
     return volumes
 }
 
-private fun iconFor(l: Location): ImageVector = when (l.name) {
+private fun iconFor(l: Location): ImageVector = if (isFileName(l)) Icons.AutoMirrored.Filled.InsertDriveFile else when (l.name) {
     "Download" -> Icons.Default.Download
     "DCIM" -> Icons.Default.PhotoCamera
     "Pictures" -> Icons.Default.Image
@@ -74,8 +75,10 @@ private fun iconFor(l: Location): ImageVector = when (l.name) {
     else -> Icons.Default.Folder
 }
 
+private fun isFileName(l: Location) = l.scheme != Location.ARCHIVE && org.folderworx.vfs.FileKind.of(l.name).let { it != org.folderworx.vfs.FileKind.OTHER && it != org.folderworx.vfs.FileKind.FOLDER }
+
 @Composable
-fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location) -> Boolean, onSettings: () -> Unit, close: () -> Unit) {
+fun Sidebar(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, drop: (DragAndDropEvent, Location) -> Boolean, onSettings: () -> Unit, close: () -> Unit) {
     val here = model.pane.place
     fun go(p: Place) { model.pane.go(p); close() }
 
@@ -103,8 +106,9 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location
 
     Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         line(Icons.Default.History, "Recent files", Place.Home)
-        if (prefs.favorites.isNotEmpty()) head("Favorites")
-        prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) }
+        head("Favorites")
+        if (prefs.favorites.isEmpty()) Text("Tap the star next to a folder’s name to keep it here.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) { close(); model.openFavorite(activity, it) } }
         head("Device")
         rememberVolumes(model).forEach { v ->
             line(if (v.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
@@ -137,10 +141,10 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location
 
 /** Top of the start screen: one tap to any favorite or storage, unless the sidebar is already showing them. */
 @Composable
-fun HomeHeader(model: BrowserModel, prefs: Prefs, shortcuts: Boolean) {
+fun HomeHeader(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, shortcuts: Boolean) {
     @Composable
     fun card(icon: ImageVector, text: String, l: Location, volume: Volume? = null) = Surface(
-        onClick = { model.pane.go(Place.Folder(l)) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+        onClick = { if (volume != null) model.pane.go(Place.Folder(l)) else model.openFavorite(activity, l) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = kindColor(org.folderworx.vfs.FileKind.FOLDER, LocalDark.current))
@@ -155,6 +159,7 @@ fun HomeHeader(model: BrowserModel, prefs: Prefs, shortcuts: Boolean) {
         }
     }
     Column {
+        if (shortcuts && prefs.favorites.isNotEmpty()) SectionTitle("Favorites")
         if (shortcuts) FlowRow(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

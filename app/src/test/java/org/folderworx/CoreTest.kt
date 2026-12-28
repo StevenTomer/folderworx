@@ -64,4 +64,13 @@ class CoreTest {
         assertTrue(LocalFileSystem.isBlocked("/storage/1234-ABCD/Android/obb/x"))
         assertFalse(LocalFileSystem.isBlocked("/storage/emulated/0/Android/media"))
     }
+
+    @Test fun netbiosNameSkipsGroups() {
+        fun name(n: String, kind: Int, flags: Int) = n.padEnd(15).toByteArray() + byteArrayOf(kind.toByte(), flags.toByte(), 0)
+        val head = ByteArray(56)
+        val answer = head + byteArrayOf(3) + name("WORKGROUP", 0, 0x84) + name("NAS", 0x20, 4) + name("NAS", 0, 4)
+        org.junit.Assert.assertEquals("NAS", org.folderworx.net.netbiosName(answer))
+        org.junit.Assert.assertNull(org.folderworx.net.netbiosName(answer.copyOf(80)))
+        org.junit.Assert.assertNull(org.folderworx.net.netbiosName(head))
+    }
 }

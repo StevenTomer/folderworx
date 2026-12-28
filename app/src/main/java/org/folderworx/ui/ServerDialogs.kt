@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -18,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -76,7 +78,18 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
             problem = null
         }.onFailure { problem = "That file is not a private key." }
     }
-    if (existing == null && allowed) LaunchedEffect(Unit) { discover(context).collect { f -> if (found.none { it.host == f.host && it.scheme == f.scheme }) found += f } }
+    var scan by remember { mutableStateOf(0) }
+    var looking by remember { mutableStateOf(false) }
+    if (existing == null && allowed) LaunchedEffect(scan) {
+        found.clear()
+        looking = true
+        discover(context).collect { f ->
+            if (f == null) { looking = false; return@collect }
+            // The same computer can turn up more than once. Keep the answer that knows its name.
+            val i = found.indexOfFirst { it.scheme == f.scheme && (it.host == f.host || it.name.equals(f.name, true) && f.name != "Windows computer") }
+            if (i < 0) found += f else if (found[i].name == found[i].host || found[i].name == "Windows computer" && f.name != f.host) found[i] = f
+        }
+    }
 
     fun scheme(s: String) {
         if (port == server.port.toString() && server.port == Server.defaultPort(server.scheme)) port = Server.defaultPort(s).toString()
@@ -119,15 +132,19 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                     Text("Android asks before an app may reach devices on your own network. Without it, servers at home can’t be found or opened.", style = MaterialTheme.typography.bodySmall)
                     TextButton({ ask.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) { Text("Allow local network") }
                 }
-                if (found.isNotEmpty()) {
-                    Text("Found on your network", style = MaterialTheme.typography.labelLarge)
-                    found.forEach { f ->
+                if (existing == null && allowed) {
+                    val fitting = found.filter { it.scheme == server.scheme }.sortedBy { it.name.lowercase() }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (looking) "Looking on your network…" else if (fitting.isEmpty()) "Nothing found on your network" else "Found on your network", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        if (looking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else TextButton({ scan++ }) { Text("Scan again") }
+                    }
+                    fitting.forEach { f ->
                         Column(Modifier.fillMaxWidth().clickable {
                             server = server.copy(scheme = f.scheme, host = f.host, port = f.port, label = f.name)
                             port = f.port.toString()
                         }.heightIn(min = 48.dp).padding(vertical = 4.dp)) {
                             Text(f.name)
-                            Text("${if (f.scheme == Location.SMB) "Windows share" else "SFTP"}, ${f.host}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(f.host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
