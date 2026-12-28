@@ -151,7 +151,7 @@ Versions and activity checked 2026-12-28.
 | Archives | `me.zhanghai.android.libarchive:library` 1.1.7 | Apache-2.0 |
 | Text editor | `io.github.rosemoe:editor` 0.24.7 | LGPL-2.1 |
 | Encoding detection | `com.github.albfernandez:juniversalchardet` 2.5.2 | MPL/GPL/LGPL (confirm) |
-| Thumbnails | `io.coil-kt.coil3` 3.7.0 | Apache-2.0 |
+| Thumbnails | Android's own thumbnailing (Coil turned out not to be needed) | |
 
 - **Adapt from Material Files** (`github.com/zhanghai/MaterialFiles`), keeping its copyright notices: `provider/smb/client`, `provider/sftp/client` (including `SecurityProviderHelper.kt` for the Bouncy Castle conflict), `provider/archive/archiver`, and its dependency exclusions in `app/build.gradle`.
 - It uses smbj 0.11.5 with the same `dcerpc`. If `dcerpc` fails with smbj 0.15.0, use the newest smbj that works.

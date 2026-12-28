@@ -3,6 +3,8 @@
 An open-source file manager for Android that works like the one on your computer: find a file, tap it, and it opens.
 Made for touch, on phones and tablets alike.
 
+**[Download](https://tomerhome.org/utils/android/#folderworx)**
+
 - **Find**: the search box is always there. It looks in the current folder, its subfolders and the rest of the device as
   you type. Filter by kind, date and size. The start screen shows recent files, favorites and storage.
 - **Open**: one tap opens a file in its app, including straight from a server or an archive, without copying it first.
