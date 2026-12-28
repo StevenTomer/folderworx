@@ -201,7 +201,7 @@ class FileSystemContractTest(private val kind: String) {
         assumeTrue(TestServers.available)
         when (kind) {
             "smb" -> {
-                assertEquals(setOf("media", "public"), smb.listAll(TestServers.smb.at("/")).map { it.name }.toSet())
+                assertEquals(setOf("media", "public", "few"), smb.listAll(TestServers.smb.at("/")).map { it.name }.toSet())
                 val bad = TestServers.add(TestServers.smb.copy(id = "bad"), "wrong")
                 assertTrue(runCatching { smb.stat(bad.at("/media/x")) }.exceptionOrNull().let { it is PasswordNeeded && it.wrong })
                 val none = TestServers.add(TestServers.smb.copy(id = "none"), null)

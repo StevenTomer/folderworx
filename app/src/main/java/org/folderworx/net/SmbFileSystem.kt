@@ -33,20 +33,47 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Windows and Samba shares, SMB 2 and 3. The first part of a path is the share's name. */
-class SmbFileSystem(private val servers: ServerDirectory, private val timeout: Long = 30) : FileSystem {
+class SmbFileSystem(private val servers: ServerDirectory, private val timeout: Long = 30, private val idle: Long = 30) : FileSystem {
     private val client by lazy {
         SMBClient(SmbConfig.builder().withTimeout(timeout, TimeUnit.SECONDS).withSoTimeout(60, TimeUnit.SECONDS).withDfsEnabled(true).build())
     }
-    private val sessions = ConcurrentHashMap<String, Session>()
+    /** A signed-in connection, and how many calls and open files are using it. */
+    private class Link(val session: Session) {
+        val users = AtomicInteger()
+        @Volatile var used = System.nanoTime()
+        val alive get() = session.connection.isConnected
+        fun release() { used = System.nanoTime(); users.decrementAndGet() }
+    }
+
+    private val links = ConcurrentHashMap<String, Link>()
     private val locks = ConcurrentHashMap<String, Any>()
+    private fun lock(id: String) = locks.getOrPut(id) { Any() }
 
-    fun forget(id: String) { sessions.remove(id)?.let { s -> runCatching { s.connection.close(true) } } }
+    /** Routers often allow only a handful of connections, so none is kept that nobody needs. */
+    private val sweeper by lazy {
+        Executors.newSingleThreadScheduledExecutor { Thread(it, "smb idle").apply { isDaemon = true } }
+            .scheduleWithFixedDelay({ links.keys.toList().forEach(::closeIfIdle) }, idle, maxOf(1, idle / 3), TimeUnit.SECONDS)
+    }
 
-    private fun session(id: String): Session = synchronized(locks.getOrPut(id) { Any() }) {
-        sessions[id]?.let { if (it.connection.isConnected) return it else forget(id) }
+    private fun closeIfIdle(id: String) = synchronized(lock(id)) {
+        val l = links[id] ?: return
+        if (l.users.get() > 0 || System.nanoTime() - l.used < TimeUnit.SECONDS.toNanos(idle)) return
+        links.remove(id)
+        runCatching { l.session.connection.close(!l.alive) }
+        Unit
+    }
+
+    fun forget(id: String) { links.remove(id)?.let { l -> runCatching { l.session.connection.close(true) } } }
+
+    /** The caller has to release what it gets. */
+    private fun link(id: String): Link = synchronized(lock(id)) {
+        sweeper
+        links[id]?.let { if (it.alive) return it.apply { users.incrementAndGet() } else forget(id) }
         val server = servers.find(id) ?: throw ServerGone()
         val secrets = if (server.isGuest) Secrets() else servers.secrets(server) ?: throw PasswordNeeded(server, false)
         SftpFileSystem.ensureProvider()
@@ -58,10 +85,10 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
         val who = if (server.isGuest) AuthenticationContext.guest()
         else AuthenticationContext(server.user, secrets.password.toCharArray(), server.domain)
         try {
-            connection.authenticate(who).also {
+            connection.authenticate(who).let {
                 // Guests have no secret to sign with. Old servers, many routers among them, refuse what a guest signs.
                 if (it.isGuest || it.isAnonymous) it.sessionContext.apply { setSessionKey(null); setSigningKey(null) }
-                sessions[id] = it
+                Link(it).also { l -> l.users.incrementAndGet(); links[id] = l }
             }
         } catch (e: Exception) {
             runCatching { connection.close(true) }
@@ -78,23 +105,36 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
     private fun shareName(l: Location) = l.path.drop(1).substringBefore('/')
     private fun inner(l: Location) = l.path.drop(1).substringAfter('/', "").replace('/', '\\')
 
+    // One at a time: calls that arrive together would each open the share again, and use up the server's connections.
     private fun share(session: Session, l: Location): DiskShare =
-        session.connectShare(shareName(l)) as? DiskShare ?: throw IOException("“${shareName(l)}” is not a folder share.")
+        synchronized(session) { session.connectShare(shareName(l)) } as? DiskShare ?: throw IOException("“${shareName(l)}” is not a folder share.")
 
-    private fun <T> run(l: Location, block: (Session) -> T): T {
-        val s = session(l.authority)
+    private fun <T> run(l: Location, block: (Link) -> T): T {
+        fun once(k: Link) = try { translate(l) { block(k) } } finally { k.release() }
+        val k = link(l.authority)
         return try {
-            translate(l) { block(s) }
+            once(k)
         } catch (e: IOException) {
-            if (s.connection.isConnected) throw e
-            sessions.remove(l.authority, s)
-            translate(l) { block(session(l.authority)) }
+            if (k.alive) throw e
+            links.remove(l.authority, k)
+            once(link(l.authority))
         }
     }
 
     private fun <T> onShare(l: Location, block: (DiskShare, String) -> T): T {
         if (l.isRoot) throw IOException("Choose a share first.")
-        return run(l) { block(share(it, l), inner(l)) }
+        return run(l) { block(share(it.session, l), inner(l)) }
+    }
+
+    /** An open file keeps its connection from being closed as idle. */
+    private inner class Held(val file: File, private val link: Link) {
+        private var open = true
+        @Synchronized fun release() { if (open) { open = false; link.release() } }
+    }
+
+    private fun hold(l: Location, access: Set<AccessMask>, how: SMB2CreateDisposition): Held {
+        if (l.isRoot) throw IOException("Choose a share first.")
+        return run(l) { k -> Held(openFile(share(k.session, l), inner(l), access, how), k).also { k.users.incrementAndGet() } }
     }
 
     private inline fun <T> translate(l: Location, block: () -> T): T = try {
@@ -104,6 +144,8 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
             NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND, NtStatus.STATUS_NO_SUCH_FILE,
             NtStatus.STATUS_NOT_FOUND, NtStatus.STATUS_DELETE_PENDING -> NotFoundException(l)
             NtStatus.STATUS_BAD_NETWORK_NAME -> IOException("There is no share called “${shareName(l)}”.", e)
+            NtStatus.STATUS_INSUFFICIENT_RESOURCES, NtStatus.STATUS_REQUEST_NOT_ACCEPTED ->
+                IOException("The server allows no more connections right now. Disconnect other devices from it, or raise its limit, and try again.", e)
             NtStatus.STATUS_ACCESS_DENIED -> AccessException("The server does not allow this for “${l.name}”.")
             NtStatus.STATUS_OBJECT_NAME_COLLISION -> ExistsException(l)
             NtStatus.STATUS_SHARING_VIOLATION -> IOException("“${l.name}” is in use on the server.", e)
@@ -133,7 +175,7 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
         val named = servers.find(root.authority)?.start.orEmpty().trim('/').substringBefore('/')
         val found = try {
             run(root) { s ->
-                ServerService(SMBTransportFactories.SRVSVC.getTransport(s)).shares1
+                ServerService(SMBTransportFactories.SRVSVC.getTransport(s.session)).shares1
                     // The low bits are the kind of share, 0 being a folder. Hidden ones end in "$".
                     .filter { it.type and 0xffff == 0 && !it.netName.endsWith("$") }.map { it.netName }
             }
@@ -173,7 +215,8 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
 
     override fun open(location: Location, write: Boolean): FileHandle {
         val access = if (write) EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE) else EnumSet.of(AccessMask.GENERIC_READ)
-        val file = onShare(location) { s, p -> openFile(s, p, access, SMB2CreateDisposition.FILE_OPEN) }
+        val held = hold(location, access, SMB2CreateDisposition.FILE_OPEN)
+        val file = held.file
         return object : FileHandle {
             override fun size() = translate(location) { file.fileInformation.standardInformation.endOfFile }
             override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int) = translate(location) { file.read(buffer, position, offset, length) }
@@ -183,23 +226,25 @@ class SmbFileSystem(private val servers: ServerDirectory, private val timeout: L
             }
             override fun truncate(size: Long) = translate(location) { file.setLength(size) }
             override fun sync() = translate(location) { file.flush() }
-            override fun close() = translate(location) { file.finish() }
+            override fun close() = try { translate(location) { file.finish() } } finally { held.release() }
         }
     }
 
     override fun input(location: Location): InputStream {
-        val file = onShare(location) { s, p -> openFile(s, p, EnumSet.of(AccessMask.GENERIC_READ), SMB2CreateDisposition.FILE_OPEN) }
+        val held = hold(location, EnumSet.of(AccessMask.GENERIC_READ), SMB2CreateDisposition.FILE_OPEN)
+        val file = held.file
         return object : FilterInputStream(file.inputStream) {
             override fun read(b: ByteArray, off: Int, len: Int) = translate(location) { super.read(b, off, len) }
-            override fun close() { runCatching { super.close() }; translate(location) { file.finish() } }
+            override fun close() = try { runCatching { super.close() }; translate(location) { file.finish() } } finally { held.release() }
         }
     }
 
     override fun output(location: Location): OutputStream {
-        val file = onShare(location) { s, p -> openFile(s, p, EnumSet.of(AccessMask.GENERIC_WRITE), SMB2CreateDisposition.FILE_OVERWRITE_IF) }
+        val held = hold(location, EnumSet.of(AccessMask.GENERIC_WRITE), SMB2CreateDisposition.FILE_OVERWRITE_IF)
+        val file = held.file
         return object : FilterOutputStream(file.outputStream) {
             override fun write(b: ByteArray, off: Int, len: Int) = translate(location) { out.write(b, off, len) }
-            override fun close() = translate(location) { try { if (file.diskShare.treeConnect.session.connection.isConnected) out.close() } finally { file.finish() } }
+            override fun close() = translate(location) { try { if (file.diskShare.treeConnect.session.connection.isConnected) out.close() } finally { try { file.finish() } finally { held.release() } } }
         }
     }
 
