@@ -3,6 +3,7 @@ package org.folderworx.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -19,8 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.folderworx.data.Prefs
 import org.folderworx.data.Volume
 import org.folderworx.vfs.Location
@@ -71,11 +77,11 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location
     fun go(p: Place) { model.pane.go(p); close() }
 
     @Composable
-    fun line(icon: ImageVector, text: String, place: Place?, note: String? = null, action: () -> Unit = { go(place!!) }) {
+    fun line(icon: ImageVector, text: String, place: Place?, note: String? = null, current: Boolean = false, action: () -> Unit = { go(place!!) }) {
         val target = (place as? Place.Folder)?.location
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (place != null && place == here) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                .background(if (current || place != null && place == here) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                 .then(if (target != null) Modifier.dropTarget(target, drop) else Modifier)
                 .clickable(onClick = action).heightIn(min = 48.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -101,6 +107,17 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location
             line(if (v.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
         }
         line(Icons.Default.Delete, "Trash", Place.Bin)
+        head("Network")
+        val servers by model.graph.servers.servers.collectAsStateWithLifecycle()
+        servers.forEach { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    line(Icons.Default.Dns, s.name, null, if (s.scheme == Location.SMB) "Windows share" else "SFTP", current = model.pane.folder?.authority == s.id) { close(); model.openServer(s) }
+                }
+                IconButton({ close(); model.dialog = Dialog.EditServer(s) }) { Icon(Icons.Default.Edit, "Edit ${s.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+        line(Icons.Default.Add, "Add a server", null) { close(); model.dialog = Dialog.EditServer(null) }
         head("App")
         line(Icons.Default.Settings, "Settings", null) { close(); onSettings() }
     }

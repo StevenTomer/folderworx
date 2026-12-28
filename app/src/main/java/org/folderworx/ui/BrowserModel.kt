@@ -21,6 +21,9 @@ import org.folderworx.FolderWorX
 import org.folderworx.data.BUILT_IN
 import org.folderworx.integration.AppChoice
 import org.folderworx.integration.Mime
+import org.folderworx.net.ConnectionQuestion
+import org.folderworx.net.Secrets
+import org.folderworx.net.Server
 import org.folderworx.ops.Moved
 import org.folderworx.ops.Work
 import org.folderworx.vfs.ContentFileSystem
@@ -52,6 +55,8 @@ sealed interface Dialog {
     data object Filters : Dialog
     data object Operations : Dialog
     data object EmptyTrash : Dialog
+    data class EditServer(val server: Server?) : Dialog
+    data class Connection(val question: ConnectionQuestion, val retry: () -> Unit) : Dialog
 }
 
 data class Message(val text: String, val undo: Work? = null)
@@ -111,7 +116,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     private fun skipped(n: Int) = if (n > 0) ", $n skipped" else ""
     private fun panes() = tabs + listOfNotNull(second)
 
-    private fun newPane(at: Place) = PaneModel(graph, viewModelScope, at) { e ->
+    private fun newPane(at: Place) = PaneModel(graph, viewModelScope, at, { q -> dialog = Dialog.Connection(q) { panes().filter { it.folder?.authority == q.server.id }.forEach { it.refresh() } } }) { e ->
         when (val m = mode) {
             is Mode.Pick -> m.types.any { Mime.matches(Mime.of(e.location.name), it) }
             else -> true
@@ -286,6 +291,49 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
                 say(e.message ?: "That could not be created.")
             } catch (_: IllegalArgumentException) {
                 say("That name can’t be used.")
+            }
+        }
+    }
+
+    // Servers
+
+    fun saveServer(server: Server, secrets: Secrets) {
+        graph.servers.save(server, secrets)
+        disconnect(server.id)
+        openServer(server)
+    }
+
+    private fun disconnect(id: String) = graph.scope.launch(Dispatchers.IO) { graph.sftp.forget(id); graph.smb.forget(id) }
+
+    fun removeServer(server: Server) {
+        panes().filter { it.folder?.authority == server.id }.forEach { it.go(Place.Home) }
+        graph.servers.remove(server.id)
+        disconnect(server.id)
+    }
+
+    fun keepPassword(server: Server, password: String) {
+        val key = graph.servers.stored(server.id)?.privateKey.orEmpty()
+        graph.servers.find(server.id)?.let { graph.servers.save(it, Secrets(password, key)) }
+    }
+
+    fun openServer(server: Server) {
+        val s = graph.servers.find(server.id) ?: return
+        if (s.scheme == Location.SMB || s.start.isNotBlank()) {
+            pane.go(Place.Folder(s.at(s.start)))
+            return
+        }
+        // Only the server knows where its home folder is. Once it has said so, that is remembered.
+        val at = pane
+        viewModelScope.launch {
+            try {
+                say("Connecting to ${s.name}…")
+                val home = withContext(Dispatchers.IO) { graph.sftp.home(s.id) }
+                graph.servers.find(s.id)?.let { graph.servers.save(it.copy(start = home.path), null) }
+                at.go(Place.Folder(home))
+            } catch (q: ConnectionQuestion) {
+                dialog = Dialog.Connection(q) { openServer(s) }
+            } catch (e: IOException) {
+                say(e.message ?: "Could not connect to ${s.name}.")
             }
         }
     }

@@ -88,6 +88,8 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
         Dialog.ViewOptions -> ViewDialog(model, close)
         Dialog.Filters -> FilterDialog(model.pane, close)
         Dialog.Operations -> OperationsDialog(model, close)
+        is Dialog.EditServer -> ServerDialog(model, d.server, close)
+        is Dialog.Connection -> ConnectionDialog(model, d.question, d.retry, close)
         Dialog.EmptyTrash -> {
             val chosen = model.pane.trashed.filter { it.entry.location in model.pane.selection }.ifEmpty { model.pane.trashed }
             Ask("Delete for good?", "${items(chosen.size)} will be deleted and can’t be brought back.", "Delete", close) {

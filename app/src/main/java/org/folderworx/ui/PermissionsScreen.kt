@@ -78,7 +78,7 @@ fun PermissionsScreen(onDone: () -> Unit) {
             ) {
                 Text("FolderWorX", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Find, open and manage the files on this device. Nothing about your files is ever sent anywhere, and there are no ads.",
+                    "Find, open and manage the files on this device. Files only go where you send them, and there are no ads.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 PermissionCard(

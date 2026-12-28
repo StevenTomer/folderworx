@@ -3,6 +3,8 @@ package org.folderworx.ui
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -111,6 +113,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -327,7 +330,8 @@ fun titleOf(p: Place, model: BrowserModel): String = when (p) {
 }
 
 fun nameOf(l: Location, model: BrowserModel): String =
-    model.graph.volumes.volumeOf(l)?.takeIf { it.location == l }?.name ?: l.name.ifEmpty { "/" }
+    model.graph.volumes.volumeOf(l)?.takeIf { it.location == l }?.name
+        ?: if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) "USB drive" else "/" else l.name
 
 @Composable
 private fun PaneView(
@@ -378,7 +382,14 @@ private fun PaneView(
                     pane.searchNote?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall) }
                     when {
                         at == Place.Bin && !hits -> BinList(pane, Modifier.weight(1f))
-                        pane.error != null && !hits -> Notice(pane.error!!, Modifier.weight(1f)) { pane.refresh() }
+                        pane.error != null && !hits -> {
+                            val context = LocalContext.current
+                            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { pane.refresh() }
+                            // Android gives no clear error for this; connections just never answer.
+                            if (folder?.isNetwork == true && !context.canUseLocalNetwork())
+                                Notice("Android has not allowed FolderWorX to reach devices on your own network.", Modifier.weight(1f), "Allow") { ask.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK) }
+                            else Notice(pane.error!!, Modifier.weight(1f)) { pane.refresh() }
+                        }
                         rows.isEmpty() && !pane.loading && !pane.searching && at != Place.Home ->
                             Notice(if (hits) "Nothing found." else if (pane.filter.active) "Nothing here matches the filter." else "This folder is empty.", Modifier.weight(1f))
                         else -> FileList(
@@ -397,11 +408,11 @@ private fun PaneView(
 }
 
 @Composable
-private fun Notice(text: String, modifier: Modifier, retry: (() -> Unit)? = null) = Column(
+private fun Notice(text: String, modifier: Modifier, button: String = "Try again", retry: (() -> Unit)? = null) = Column(
     modifier.fillMaxWidth().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    if (retry != null) TextButton(retry) { Text("Try again") }
+    if (retry != null) TextButton(retry) { Text(button) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

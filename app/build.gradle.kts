@@ -47,6 +47,9 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
     }
+    packaging {
+        resources.excludes += listOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
+    }
     lint { abortOnError = true }
 }
 
@@ -62,6 +65,12 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.smbj)
+    implementation(libs.dcerpc)
+    implementation(libs.sshj)
+    implementation(libs.bcprov)
+    implementation(libs.bcpkix)
+    runtimeOnly(libs.slf4j.nop)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.junit)
