@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import org.folderworx.data.Settings
 import org.folderworx.data.Volumes
 import org.folderworx.integration.Opener
+import org.folderworx.archive.ArchiveFileSystem
+import org.folderworx.archive.Packing
 import org.folderworx.net.ServerStore
 import org.folderworx.net.SftpFileSystem
 import org.folderworx.net.SmbFileSystem
@@ -23,6 +25,7 @@ import org.folderworx.vfs.LocalFileSystem
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.SafFileSystem
 import org.folderworx.vfs.Vfs
+import java.io.File
 
 class FolderWorX : Application() {
     val graph by lazy { AppGraph(this) }
@@ -41,6 +44,8 @@ class AppGraph(val context: Context) {
     val smb = SmbFileSystem(servers)
     val vfs = Vfs().register(Location.LOCAL, local).register(ContentFileSystem.SCHEME, ContentFileSystem(context))
         .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.SAF, SafFileSystem(context))
+    val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "unpacked")).also { vfs.register(Location.ARCHIVE, it) }
+    val packing = Packing(vfs, archives)
     val trash = Trash(local) { volumes.roots() }
     val jobs = Jobs(context, scope, vfs, trash)
     val index = DeviceIndex(context, vfs)

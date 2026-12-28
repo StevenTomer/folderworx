@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.folderworx.AppGraph
+import org.folderworx.archive.ArchiveLocked
 import org.folderworx.data.FolderView
 import org.folderworx.data.Volumes
 import org.folderworx.net.ConnectionQuestion
@@ -38,7 +39,7 @@ enum class Where(val label: String) { HERE("In this folder"), BELOW("In subfolde
 data class Hit(val entry: Entry, val where: Where)
 
 /** One folder view: where it is, what it shows, what is selected, and how it got there. */
-class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, start: Place, private val onQuestion: (ConnectionQuestion) -> Unit = {}, private val accepts: (Entry) -> Boolean = { true }) {
+class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, start: Place, private val onQuestion: (IOException) -> Unit = {}, private val accepts: (Entry) -> Boolean = { true }) {
     var place by mutableStateOf(start); private set
     /** Sorted and filtered, ready to show. */
     var entries by mutableStateOf<List<Entry>>(emptyList()); private set
@@ -170,7 +171,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
                     }
                 }
             } catch (e: IOException) {
-                if (e is ConnectionQuestion) onQuestion(e)
+                if (e is ConnectionQuestion || e is ArchiveLocked) onQuestion(e)
                 error = e.message ?: "This folder could not be opened."
                 all = emptyList()
                 show()

@@ -219,6 +219,10 @@ class SftpFileSystem(private val servers: ServerDirectory) : FileSystem {
         it.setattr(location.path, FileAttributes.Builder().withAtimeMtime(time / 1000, time / 1000).build())
     }
 
+    override fun copyRights(from: Location, to: Location) = run(from) {
+        it.setattr(to.path, FileAttributes.Builder().withPermissions(it.stat(from.path).mode.permissionsMask).build())
+    }
+
     companion object {
         /** The size every SFTP server has to accept. */
         private const val CHUNK = 32 * 1024

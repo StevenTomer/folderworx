@@ -20,8 +20,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.folderworx.FolderWorX
+import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.data.Volumes
 import org.folderworx.integration.FileProvider
+import org.folderworx.vfs.ContentFileSystem
 import org.folderworx.vfs.Location
 
 abstract class BrowserActivity : ComponentActivity() {
@@ -62,6 +64,34 @@ abstract class BrowserActivity : ComponentActivity() {
 
 class MainActivity : BrowserActivity() {
     override fun mode() = Mode.Browse
+    override fun startAt() = place(intent)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        place(intent)?.let { model.begin(Mode.Browse, it) }
+    }
+
+    /** The folder another app, or a shortcut, wants to see. An archive counts as one. */
+    private fun place(i: Intent): Location? {
+        i.getStringExtra(PLACE)?.let { return Location.parse(it) }
+        if (i.action != Intent.ACTION_VIEW) return null
+        val uri = i.data ?: return null
+        if (uri.scheme == "file") return uri.path?.let { Location.local(it) }
+        if (uri.scheme != "content") return null
+        // Folders are handed over as "volume:path" by Android's own storage provider.
+        if (uri.authority == "com.android.externalstorage.documents") {
+            val id = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()
+                ?: runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            val path = id?.let { if (it.startsWith("primary:")) Volumes.internal.path + "/" + it.substringAfter(':') else "/storage/" + it.replaceFirst(':', '/') }
+            if (path != null) return Location.local(path).let { if (java.io.File(it.path).isDirectory) it else ArchiveFileSystem.root(it) }
+        }
+        return ArchiveFileSystem.root(ContentFileSystem.location(this, uri))
+    }
+
+    companion object {
+        const val PLACE = "org.folderworx.PLACE"
+    }
 }
 
 /** Choosing files for another app, or a folder for files another app shared. */
@@ -78,6 +108,7 @@ class PickActivity : BrowserActivity() {
     }
 
     fun deliver(files: List<Location>) {
+        // A picked file from a server or an archive is streamed when the other app reads it.
         val uris = files.map(FileProvider::uriFor)
         val result = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (uris.size == 1) result.data = uris[0]

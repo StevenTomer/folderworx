@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.folderworx.FolderWorX
+import org.folderworx.archive.ArchiveFileSystem
+import org.folderworx.archive.ArchiveLocked
+import org.folderworx.compare.SyncPlan
 import org.folderworx.data.BUILT_IN
 import org.folderworx.integration.AppChoice
 import org.folderworx.integration.Mime
@@ -28,6 +31,7 @@ import org.folderworx.ops.Moved
 import org.folderworx.ops.Work
 import org.folderworx.vfs.ContentFileSystem
 import org.folderworx.vfs.Entry
+import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
 import java.io.IOException
 
@@ -55,9 +59,15 @@ sealed interface Dialog {
     data object Filters : Dialog
     data object Operations : Dialog
     data object EmptyTrash : Dialog
+    data class ArchivePassword(val archive: Location, val wrong: Boolean, val then: () -> Unit) : Dialog
+    data class NewZip(val entries: List<Entry>, val dir: Location) : Dialog
+    data object CompareOptions : Dialog
     data class EditServer(val server: Server?) : Dialog
     data class Connection(val question: ConnectionQuestion, val retry: () -> Unit) : Dialog
 }
+
+/** Two folders being compared, and what came of it. */
+class CompareJob(val left: Location, val right: Location, val byContent: Boolean)
 
 data class Message(val text: String, val undo: Work? = null)
 
@@ -116,7 +126,11 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     private fun skipped(n: Int) = if (n > 0) ", $n skipped" else ""
     private fun panes() = tabs + listOfNotNull(second)
 
-    private fun newPane(at: Place) = PaneModel(graph, viewModelScope, at, { q -> dialog = Dialog.Connection(q) { panes().filter { it.folder?.authority == q.server.id }.forEach { it.refresh() } } }) { e ->
+    private fun newPane(at: Place) = PaneModel(graph, viewModelScope, at, { q ->
+        val again = { panes().filter { it.error != null }.forEach { it.refresh() } }
+        if (q is ConnectionQuestion) dialog = Dialog.Connection(q, again)
+        else if (q is ArchiveLocked) dialog = Dialog.ArchivePassword(q.archive, q.wrong, again)
+    }) { e ->
         when (val m = mode) {
             is Mode.Pick -> m.types.any { Mime.matches(Mime.of(e.location.name), it) }
             else -> true
@@ -166,10 +180,60 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         val m = mode
         when {
             e.isDir -> pane.go(Place.Folder(e.location))
+            FileKind.isBrowsableArchive(e.location.name) && m !is Mode.Pick -> pane.go(Place.Folder(ArchiveFileSystem.root(e.location)))
             m is Mode.SaveHere -> Unit
-            m is Mode.Pick -> if (m.multiple) pane.toggle(e.location) else (activity as PickActivity).deliver(listOf(e.location))
-            else -> viewModelScope.launch { openOutside(activity, e) }
+            m is Mode.Pick -> if (m.multiple) pane.toggle(e.location) else unlocked(listOf(e.location)) { (activity as PickActivity).deliver(listOf(e.location)) }
+            else -> unlocked(listOf(e.location)) { viewModelScope.launch { openOutside(activity, e) } }
         }
+    }
+
+    /** Asks for an archive's password first, if one of these files needs it. */
+    fun unlocked(files: List<Location>, then: () -> Unit) {
+        val archive = files.firstOrNull { it.scheme == Location.ARCHIVE }?.let(ArchiveFileSystem::container)
+        if (archive == null) then() else unlock(archive, then)
+    }
+
+    fun unlock(archive: Location, then: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                if (withContext(Dispatchers.IO) { graph.archives.needsPassword(archive) }) dialog = Dialog.ArchivePassword(archive, false, then) else then()
+            } catch (e: IOException) {
+                say(e.message ?: "The archive could not be read.")
+            }
+        }
+    }
+
+    fun tryPassword(d: Dialog.ArchivePassword, password: String) {
+        graph.archives.setPassword(d.archive, password)
+        viewModelScope.launch {
+            val wrong = withContext(Dispatchers.IO) { runCatching { graph.archives.needsPassword(d.archive) }.getOrDefault(true) }
+            if (wrong) {
+                graph.archives.forgetPassword(d.archive)
+                dialog = Dialog.ArchivePassword(d.archive, true, d.then)
+            } else d.then()
+        }
+    }
+
+    fun extractHere(archive: Location) {
+        // An archive on this device, or on a server, is unpacked next to itself.
+        val to = archive.parent ?: return
+        if (!graph.vfs[to].writable) return say("Nothing can be stored next to this archive. Copy it to a folder first.")
+        unlock(archive) { graph.jobs.start(Work.Custom("Extracting “${archive.name}”", listOf(to)) { graph.packing.extractAll(archive, to, it) }) }
+        pane.selection = emptySet()
+    }
+
+    fun zip(entries: List<Entry>, dir: Location, name: String) {
+        val file = if (name.lowercase().endsWith(".zip")) name else "$name.zip"
+        unlocked(entries.map { it.location }) {
+            graph.jobs.start(Work.Custom("Making “$file”", listOf(dir.child(file))) { graph.packing.zip(entries.map { it.location }, dir.child(file), it) })
+        }
+        pane.selection = emptySet()
+    }
+
+    /** The built-in editor. */
+    fun openText(activity: Activity, e: Entry) {
+        activity.startActivity(TextActivity.intent(activity, e.location))
+        graph.scope.launch { graph.settings.addOpened(e.location) }
     }
 
     private suspend fun openOutside(activity: Activity, e: Entry) {
@@ -177,6 +241,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         if (saved != null && saved != BUILT_IN) ComponentName.unflattenFromString(saved)?.let {
             if (launch(activity, e, it)) return
         }
+        if (saved == BUILT_IN || saved == null && FileKind.of(e) == FileKind.TEXT) return openText(activity, e)
         val default = withContext(Dispatchers.IO) { graph.opener.systemDefault(e) }
         if (default != null && launch(activity, e, default)) return
         val apps = withContext(Dispatchers.IO) { graph.opener.choices(e) }
@@ -206,6 +271,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         if (e.extension.isNotEmpty()) graph.scope.launch { graph.settings.setOpenWith(e.extension, app.flattenToString()) }
     }
 
+    fun rememberBuiltIn(e: Entry) { graph.scope.launch { graph.settings.setOpenWith(e.extension, BUILT_IN) } }
+
     fun showInFolder(e: Entry) {
         val parent = e.location.parent ?: return
         pane.go(Place.Folder(parent))
@@ -230,7 +297,14 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun transfer(sources: List<Location>, to: Location, move: Boolean) {
-        graph.jobs.start(if (move) Work.Move(sources, to) else Work.Copy(sources, to))
+        val (packed, plain) = sources.partition { it.scheme == Location.ARCHIVE }
+        if (plain.isNotEmpty()) graph.jobs.start(if (move) Work.Move(plain, to) else Work.Copy(plain, to))
+        // One pass through the archive for all of them, instead of one for each.
+        packed.groupBy(ArchiveFileSystem::container).forEach { (archive, files) ->
+            unlock(archive) {
+                graph.jobs.start(Work.Custom("Extracting from “${archive.name}”", listOf(to)) { graph.packing.extractSome(archive, files.map { it.path }, to, it) })
+            }
+        }
         panes().forEach { it.selection = emptySet() }
     }
 
@@ -293,6 +367,36 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
                 say("That name can’t be used.")
             }
         }
+    }
+
+    // Full screens on top of the browser
+
+    var usageAt by mutableStateOf<Location?>(null)
+    var comparing by mutableStateOf<CompareJob?>(null)
+
+    fun sync(plan: SyncPlan) {
+        val target = nameOf(plan.to, this)
+        graph.jobs.start(Work.Custom("Syncing to “$target”", listOf(plan.to)) { c ->
+            plan.run(graph.vfs, c) { l ->
+                if (graph.trash.covers(l)) graph.trash.put(l)
+                else org.folderworx.ops.Transfer(graph.vfs, c).delete(listOf(l)).failures.firstOrNull()?.let { throw IOException(it.reason) }
+            }
+        })
+    }
+
+    // USB drives
+
+    fun drives(): List<Location> = graph.context.contentResolver.persistedUriPermissions.map { Location(Location.SAF, it.uri.toString(), "/") }
+
+    fun addDrive(uri: Uri) {
+        if (uri.authority != "com.android.externalstorage.documents") return say("Only drives connected to this device can be added here.")
+        graph.context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        pane.go(Place.Folder(Location(Location.SAF, uri.toString(), "/")))
+    }
+
+    fun removeDrive(l: Location) {
+        panes().filter { it.folder?.sameTree(l) == true }.forEach { it.go(Place.Home) }
+        runCatching { graph.context.contentResolver.releasePersistableUriPermission(Uri.parse(l.authority), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
     }
 
     // Servers

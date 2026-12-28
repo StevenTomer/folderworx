@@ -21,7 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -106,6 +109,15 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location
         rememberVolumes(model).forEach { v ->
             line(if (v.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
         }
+        model.drives().forEach { d ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { line(Icons.Default.Usb, nameOf(d, model), Place.Folder(d)) }
+                IconButton({ model.removeDrive(d) }) { Icon(Icons.Default.Close, "Forget this drive", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+        val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { it?.let(model::addDrive) }
+        line(Icons.Default.Usb, "Add a USB drive", null) { close(); pick.launch(null) }
+        line(Icons.Default.PieChart, "Storage used", null) { close(); model.usageAt = model.graph.volumes.volumeOf(model.pane.folder ?: org.folderworx.data.Volumes.internal)?.location ?: org.folderworx.data.Volumes.internal }
         line(Icons.Default.Delete, "Trash", Place.Bin)
         head("Network")
         val servers by model.graph.servers.servers.collectAsStateWithLifecycle()

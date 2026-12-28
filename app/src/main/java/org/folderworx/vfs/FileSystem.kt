@@ -56,6 +56,9 @@ interface FileSystem {
     fun delete(location: Location, isDir: Boolean)
     fun setModified(location: Location, time: Long)
 
+    /** Gives [to] the same access rights as [from], where there are any. */
+    fun copyRights(from: Location, to: Location) {}
+
     /** Free bytes at this place, or null when unknown. */
     fun freeSpace(location: Location): Long? = null
 

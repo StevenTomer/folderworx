@@ -124,6 +124,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.data.Layout
 import org.folderworx.data.Prefs
 import org.folderworx.ops.Work
@@ -155,6 +156,14 @@ fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
 
     CompositionLocalProvider(LocalDark provides isDark(prefs), LocalGraph provides model.graph) {
         Surface(Modifier.fillMaxSize()) {
+            model.usageAt?.let { at ->
+                UsageScreen(model, activity, at) { model.usageAt = null }
+                return@Surface
+            }
+            model.comparing?.let { job ->
+                CompareScreen(model, prefs, job) { model.comparing = null }
+                return@Surface
+            }
             if (settings) {
                 SettingsScreen(model.graph, prefs) { settings = false }
                 return@Surface
@@ -329,9 +338,13 @@ fun titleOf(p: Place, model: BrowserModel): String = when (p) {
     is Place.Folder -> nameOf(p.location, model)
 }
 
-fun nameOf(l: Location, model: BrowserModel): String =
+/** The way to a folder. An archive hangs below the folder it lies in. */
+fun trail(l: Location): List<Location> =
+    if (l.scheme != Location.ARCHIVE) l.ancestry() else trail(ArchiveFileSystem.container(l).let { it.parent ?: it }) + l.ancestry()
+
+fun nameOf(l: Location, model: BrowserModel): String = if (l.scheme == Location.ARCHIVE && l.isRoot) ArchiveFileSystem.container(l).name else
     model.graph.volumes.volumeOf(l)?.takeIf { it.location == l }?.name
-        ?: if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) "USB drive" else "/" else l.name
+        ?: if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) driveName(model.graph.context, l) else "/" else l.name
 
 @Composable
 private fun PaneView(
@@ -426,7 +439,7 @@ private fun Breadcrumbs(model: BrowserModel, pane: PaneModel, drop: (DragAndDrop
             if (folder == null) Text(titleOf(pane.place, model), Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleSmall)
             else {
                 val root = model.graph.volumes.volumeOf(folder)?.location
-                val steps = folder.ancestry().filter { root == null || root.contains(it) }
+                val steps = trail(folder).filter { root == null || root.contains(it) }
                 steps.forEachIndexed { i, l ->
                     if (i > 0) Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
@@ -518,11 +531,14 @@ private fun NormalBar(model: BrowserModel, prefs: Prefs) = Row(Modifier.fillMaxW
         @Composable
         fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, enabled = enabled)
         entry("Select all", pane.visible().isNotEmpty()) { pane.selectAll() }
+        if (folder != null && folder.scheme == Location.ARCHIVE) entry("Extract everything") { model.extractHere(ArchiveFileSystem.container(folder)) }
         entry("Two folders side by side") { model.toggleTwoPanes() }
         entry("New tab") { model.addTab() }
         entry("Go to path…") { model.dialog = Dialog.GoTo(folder?.let { if (it.isLocal) it.path else it.toString() }.orEmpty()) }
         if (folder != null) {
             entry(if (folder in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(folder) }
+            entry("Storage used here") { model.usageAt = folder }
+            entry("Add to home screen") { model.pinShortcut(folder) }
             entry("Folder properties") { model.graph.vfs.let { v -> model.pane.properties(model, folder) } }
         }
         entry(if (prefs.showHidden) "Hide hidden files" else "Show hidden files") { model.graph.scope.launch { model.graph.settings.setShowHidden(!prefs.showHidden) } }
@@ -542,7 +558,7 @@ private fun SelectionBar(model: BrowserModel, activity: Activity) = Row(Modifier
     val s = pane.selected
     val files = s.isNotEmpty() && s.none { it.isDir }
     val writable = s.isNotEmpty() && s.all { model.graph.vfs[it.location].writable }
-    BarButton(Icons.Default.Share, "Share", files) { model.graph.opener.share(activity, s) }
+    BarButton(Icons.Default.Share, "Share", files) { model.unlocked(s.map { it.location }) { model.graph.opener.share(activity, s) } }
     BarButton(Icons.Default.ContentCopy, "Copy") { model.clip(false) }
     BarButton(Icons.AutoMirrored.Filled.DriveFileMove, "Move", writable) { model.clip(true) }
     BarButton(Icons.Default.DriveFileRenameOutline, "Rename", writable) { model.askRename() }
@@ -551,6 +567,9 @@ private fun SelectionBar(model: BrowserModel, activity: Activity) = Row(Modifier
         @Composable
         fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, enabled = enabled)
         entry("Open with…", s.size == 1 && files) { model.chooseApp(s[0]) }
+        if (s.size == 1 && !s[0].isDir && FileKind.isBrowsableArchive(s[0].location.name)) entry("Extract") { model.extractHere(s[0].location) }
+        val dir = pane.folder ?: s.firstOrNull()?.location?.parent
+        entry("Compress to ZIP…", s.isNotEmpty() && dir != null && model.graph.vfs[dir].writable) { model.dialog = Dialog.NewZip(s, dir!!) }
         entry("Show in folder", s.size == 1 && (pane.showsHits || pane.place == Place.Home)) { model.showInFolder(s[0]) }
         entry("Properties") { model.dialog = Dialog.Properties(s) }
         entry("Select all") { pane.selectAll() }
@@ -581,6 +600,7 @@ private fun TwoPaneBar(model: BrowserModel, activity: Activity) = Row(Modifier.f
     MoreMenu { close ->
         @Composable
         fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, enabled = enabled)
+        entry("Compare and sync…", pane.folder != null && target != null && pane.folder != target) { model.dialog = Dialog.CompareOptions }
         entry("Back to one folder") { model.toggleTwoPanes() }
         entry("Show this folder in the other pane", pane.folder != null) { pane.folder?.let { model.otherPane?.go(Place.Folder(it)) } }
         entry("Rename", writable) { model.askRename() }

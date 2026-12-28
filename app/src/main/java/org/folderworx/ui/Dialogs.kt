@@ -88,6 +88,18 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
         Dialog.ViewOptions -> ViewDialog(model, close)
         Dialog.Filters -> FilterDialog(model.pane, close)
         Dialog.Operations -> OperationsDialog(model, close)
+        is Dialog.ArchivePassword -> {
+            var password by remember(d) { mutableStateOf("") }
+            Ask(
+                "Password for “${d.archive.name}”", if (d.wrong) "That password does not fit." else "Files in this archive are protected.", "Open", close,
+                content = {
+                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Password") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                },
+            ) { model.tryPassword(d, password) }
+        }
+        is Dialog.NewZip -> NameDialog("Compress ${items(d.entries.size)}", (d.entries.singleOrNull()?.location?.name?.substringBeforeLast('.')?.ifEmpty { null } ?: d.dir.name.ifEmpty { "Archive" }) + ".zip", "Create", true, close) { model.zip(d.entries, d.dir, it) }
+        Dialog.CompareOptions -> CompareOptionsDialog(model, close)
         is Dialog.EditServer -> ServerDialog(model, d.server, close)
         is Dialog.Connection -> ConnectionDialog(model, d.question, d.retry, close)
         Dialog.EmptyTrash -> {
@@ -236,6 +248,7 @@ private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, activity: Ac
         onDismissRequest = close, title = { Text("Open “${d.entry.name}” with") },
         text = {
             Column {
+                if (!d.entry.isDir) TextButton({ close(); model.openText(activity, d.entry); if (always && ext.isNotEmpty()) model.rememberBuiltIn(d.entry) }) { Text("FolderWorX text editor") }
                 if (d.apps.isEmpty()) Text("No app on this device can open files.")
                 else if (d.anyType) Text("No app says it can open this type. One of these may still work.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -254,7 +267,7 @@ private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, activity: Ac
                         }
                     }
                 }
-                if (ext.isNotEmpty() && d.apps.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable { always = !always }, verticalAlignment = Alignment.CenterVertically) {
+                if (ext.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable { always = !always }, verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(always, { always = it })
                     Text("Always for .$ext files")
                 }

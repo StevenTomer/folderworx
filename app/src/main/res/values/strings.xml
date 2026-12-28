@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">FolderWorX</string>
     <string name="save_here">Save to FolderWorX</string>
+    <string name="text_editor">Text editor</string>
 </resources>
