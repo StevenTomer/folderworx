@@ -100,6 +100,10 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
         }
         is Dialog.NewZip -> NameDialog("Compress ${items(d.entries.size)}", (d.entries.singleOrNull()?.location?.name?.substringBeforeLast('.')?.ifEmpty { null } ?: d.dir.name.ifEmpty { "Archive" }) + ".zip", "Create", true, close) { model.zip(d.entries, d.dir, it) }
         Dialog.CompareOptions -> CompareOptionsDialog(model, close)
+        Dialog.ConnectDevice -> DeviceDialog(model, close)
+        is Dialog.ForgetDevice -> Ask(
+            "Forget “${model.graph.links.nameOf(d.id)}”?", "It can no longer open the files on this device. To connect again, both devices have to confirm a new code.", "Forget", close,
+        ) { model.forgetDevice(d.id) }
         is Dialog.EditServer -> ServerDialog(model, d.server, close)
         is Dialog.Connection -> ConnectionDialog(model, d.question, d.retry, close)
         Dialog.EmptyTrash -> {
@@ -175,16 +179,20 @@ private fun DeleteDialog(model: BrowserModel, d: Dialog.ConfirmDelete, close: ()
 
 @Composable
 private fun TransferDialog(model: BrowserModel, d: Dialog.ConfirmTransfer, close: () -> Unit) {
-    var path by remember { mutableStateOf(if (d.to.isLocal) d.to.path else d.to.toString()) }
+    var path by remember { mutableStateOf(d.to.path) }
     val what = if (d.sources.size == 1) "“${d.sources[0].name}”" else items(d.sources.size)
     fun go(move: Boolean) {
         close()
-        val to = Location.parse(path)
+        // A path is meant on the same device or server, unless a whole address was pasted.
+        val to = if ("://" in path) Location.parse(path) else if (path.startsWith("/")) d.to.copy(path = Location.normalize(path)) else null
         if (to == null) model.say("That is not a path this app understands.") else model.transfer(d.sources, to, move)
     }
     AlertDialog(
         onDismissRequest = close, title = { Text("Transfer $what") },
-        text = { OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth(), label = { Text("To folder") }) },
+        text = {
+            val root = generateSequence(d.to) { it.parent }.last()
+            OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth(), label = { Text("To folder") }, supportingText = if (d.to.isLocal) null else ({ Text("On ${nameOf(root, model)}") }))
+        },
         confirmButton = {
             Row {
                 TextButton(close) { Text("Cancel") }

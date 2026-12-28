@@ -1,6 +1,5 @@
 package org.folderworx.ui
 
-import android.os.FileObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +15,7 @@ import kotlinx.coroutines.withContext
 import org.folderworx.AppGraph
 import org.folderworx.archive.ArchiveLocked
 import org.folderworx.data.FolderView
+import org.folderworx.data.FolderWatch
 import org.folderworx.data.Volumes
 import org.folderworx.net.ConnectionQuestion
 import org.folderworx.ops.Trashed
@@ -25,7 +25,6 @@ import org.folderworx.search.NameQuery
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
-import java.io.File
 import java.io.IOException
 
 sealed interface Place {
@@ -67,7 +66,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
     private var loadJob: Job? = null
     private var searchJob: Job? = null
     private var showJob: Job? = null
-    private var observer: FileObserver? = null
+    private var stopWatch: (() -> Unit)? = null
     private var observed: Job? = null
 
     val folder get() = (place as? Place.Folder)?.location
@@ -360,21 +359,18 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
 
     // Changes made by other apps show up by themselves.
     private fun watch(l: Location?) {
-        observer?.stopWatching()
-        observer = null
+        stopWatch?.invoke()
+        stopWatch = null
         if (l == null || !l.isLocal) return
-        observer = object : FileObserver(File(l.path), CREATE or DELETE or MOVED_FROM or MOVED_TO or CLOSE_WRITE) {
-            override fun onEvent(event: Int, path: String?) {
-                if (path?.contains(".fwx") == true) return
-                scope.launch {
-                    observed?.cancel()
-                    observed = scope.launch {
-                        delay(500)
-                        if (folder == l) load(quiet = true)
-                    }
+        stopWatch = FolderWatch.start(l.path) {
+            scope.launch {
+                observed?.cancel()
+                observed = scope.launch {
+                    delay(500)
+                    if (folder == l) load(quiet = true)
                 }
             }
-        }.apply { startWatching() }
+        }
     }
 
     fun changed(dirs: Set<Location>) {
@@ -390,7 +386,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
     }
 
     fun close() {
-        observer?.stopWatching()
+        stopWatch?.invoke()
         loadJob?.cancel()
         searchJob?.cancel()
     }

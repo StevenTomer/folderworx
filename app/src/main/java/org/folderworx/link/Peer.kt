@@ -155,11 +155,16 @@ class Peer(val id: String, val name: String, private val host: Host, private val
     /** Where the other device can be reached over Wi-Fi. Set by whoever looks after connections. */
     var ways: ((DataInputStream) -> ByteArray)? = null
 
+    /** Called whenever either side wants something. */
+    var busy: (() -> Unit)? = null
+    /** Called when one of several connections is gone. */
+    var changed: (() -> Unit)? = null
+
     val isUp get() = channels.any { !it.closed }
     val isFast get() = channels.any { it.fast && !it.closed }
 
     fun attach(socket: Socket, fast: Boolean): Channel {
-        val c = Channel(socket, fast, { op, i, part -> if (op == Op.WAYS) ways?.invoke(i) ?: ByteArray(0) else session.answer(op, i, part) }, ::lost)
+        val c = Channel(socket, fast, { op, i, part -> busy?.invoke(); if (op == Op.WAYS) ways?.invoke(i) ?: ByteArray(0) else session.answer(op, i, part) }, ::lost)
         channels += c
         c.start()
         return c
@@ -167,7 +172,7 @@ class Peer(val id: String, val name: String, private val host: Host, private val
 
     private fun lost(c: Channel) {
         channels -= c
-        if (channels.isEmpty()) { session.close(); onEnd(this) }
+        if (channels.isEmpty()) { session.close(); onEnd(this) } else changed?.invoke()
     }
 
     fun close() = channels.toList().forEach { it.close() }
@@ -178,6 +183,7 @@ class Peer(val id: String, val name: String, private val host: Host, private val
     internal fun ask(op: Int, again: Boolean = true, part: ((DataInputStream) -> Unit)? = null, write: DataOutputStream.() -> Unit): DataInputStream {
         val content = bytes(write)
         var parts = 0
+        busy?.invoke()
         while (true) try {
             return DataInputStream(ByteArrayInputStream(Channel.wait(channel().ask(op, content, part?.let { p -> { i -> parts++; p(i) } }))))
         } catch (e: ChannelLost) {
@@ -188,7 +194,7 @@ class Peer(val id: String, val name: String, private val host: Host, private val
     /** The same without waiting. [Later.get] waits, and asks again if need be. */
     internal inner class Later(private val op: Int, private val content: ByteArray) {
         private var answer = start()
-        private fun start(): CompletableFuture<ByteArray> = try { channel().ask(op, content) } catch (e: ChannelLost) { CompletableFuture<ByteArray>().apply { completeExceptionally(e) } }
+        private fun start(): CompletableFuture<ByteArray> = try { busy?.invoke(); channel().ask(op, content) } catch (e: ChannelLost) { CompletableFuture<ByteArray>().apply { completeExceptionally(e) } }
         fun get(): ByteArray {
             while (true) try { return Channel.wait(answer) } catch (e: ChannelLost) { if (!isUp) throw e; answer = start() }
         }

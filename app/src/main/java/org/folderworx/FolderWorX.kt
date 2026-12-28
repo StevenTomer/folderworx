@@ -13,6 +13,8 @@ import org.folderworx.data.Volumes
 import org.folderworx.integration.Opener
 import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.Packing
+import org.folderworx.link.Links
+import org.folderworx.link.PeerFileSystem
 import org.folderworx.net.ServerStore
 import org.folderworx.net.SftpFileSystem
 import org.folderworx.net.SmbFileSystem
@@ -44,12 +46,14 @@ class AppGraph(val context: Context) {
     val smb = SmbFileSystem(servers)
     val vfs = Vfs().register(Location.LOCAL, local).register(ContentFileSystem.SCHEME, ContentFileSystem(context))
         .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.SAF, SafFileSystem(context))
+    val links = Links(context, scope, local, volumes)
+    val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "unpacked")).also { vfs.register(Location.ARCHIVE, it) }
     val packing = Packing(vfs, archives)
     val trash = Trash(local) { volumes.roots() }
     val jobs = Jobs(context, scope, vfs, trash)
     val index = DeviceIndex(context, vfs)
-    val thumbnails = Thumbnails(context, vfs)
+    val thumbnails = Thumbnails(context, vfs) { it.scheme == Location.PEER && devices.isSlow(it) }
     val opener = Opener(context, vfs)
 
     init {

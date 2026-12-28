@@ -361,7 +361,7 @@ fun shownTrail(l: Location, model: BrowserModel): List<Location> {
 
 fun nameOf(l: Location, model: BrowserModel): String = if (l.scheme == Location.ARCHIVE && l.isRoot) ArchiveFileSystem.container(l).name else
     model.graph.volumes.volumeOf(l)?.takeIf { it.location == l }?.name
-        ?: if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) driveName(model.graph.context, l) else "/" else l.name
+        ?: if (l.isRoot && l.scheme == Location.PEER) model.graph.links.nameOf(l.authority) else if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) driveName(model.graph.context, l) else "/" else l.name
 
 @Composable
 private fun PaneView(

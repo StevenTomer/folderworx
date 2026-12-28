@@ -14,13 +14,16 @@ Made for touch, on phones and tablets alike.
 - **Manage**: copy, move, rename many files at once with a preview, trash with undo, tabs, sortable columns, compact list
   and thumbnails. Copies run in the background and can be paused. A file only gets its name once it is complete, and a
   move deletes the original only after the copy has arrived.
+- **Your other devices**: connect two phones or tablets that both run FolderWorX and see their folders next to each other.
+  They find each other over Bluetooth and copy over Wi-Fi, directly between the two if there is no router. If Wi-Fi goes
+  away, the copy continues over Bluetooth. You confirm a code on both screens once; everything is encrypted.
 - **Archives**: look into and extract ZIP, 7z, TAR (gz, bz2, xz, zst) and RAR. Password-protected ZIP files work;
   encrypted 7z and RAR files don't. Creates ZIP files.
 - **Text**: a viewer and editor with find and replace that keeps the file's encoding and line endings.
 - **Two folders**, when you want them: side by side or one above the other, with compare and one-way sync.
 - **Storage used**: which folders and files take up the space.
 
-No ads, no accounts, no tracking. The app only connects to the servers you add. Passwords are encrypted with a key that
+No ads, no accounts, no tracking. The app only connects to the servers and devices you add. Passwords are encrypted with a key that
 stays on the device.
 
 Requires Android 11 or later. The app needs the "All files" permission, and Android 17 also asks before it may reach

@@ -17,13 +17,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
+import org.folderworx.vfs.Location
 import org.folderworx.vfs.Vfs
 import java.io.File
 import java.security.MessageDigest
 import java.util.Collections
 
 /** Small pictures of files, kept in memory and on disk. */
-class Thumbnails(private val context: Context, private val vfs: Vfs) {
+class Thumbnails(private val context: Context, private val vfs: Vfs, private val slow: (Location) -> Boolean) {
     private val memory = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
@@ -47,6 +48,8 @@ class Thumbnails(private val context: Context, private val vfs: Vfs) {
         val key = key(e, px)
         memory[key]?.let { return it }
         if (key in hopeless) return null
+        // Over Bluetooth, pictures would hold up what was actually asked for.
+        if (!e.location.isLocal && withContext(Dispatchers.IO) { slow(e.location) }) return null
         return (if (e.location.isLocal) localWork else networkWork).withPermit {
             withContext(Dispatchers.IO) {
                 val file = File(folder, MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) })

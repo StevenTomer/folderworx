@@ -55,6 +55,8 @@ abstract class BrowserActivity : ComponentActivity() {
                     PermissionsScreen { access = Volumes.hasAccess(); graph.scope.launch { graph.settings.setWelcomeDone() } }
                 } else {
                     remember { model.begin(mode, startAt()); true }
+                    // Sharing that was switched on goes on, also after a restart.
+                    LaunchedEffect(Unit) { graph.links.refresh() }
                     BrowserScreen(model, prefs)
                 }
             }

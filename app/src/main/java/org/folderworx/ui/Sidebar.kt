@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -41,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -123,6 +125,28 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, d
         line(Icons.Default.Usb, "Add a USB drive", null) { close(); pick.launch(null) }
         line(Icons.Default.PieChart, "Storage used", null) { close(); model.usageAt = model.graph.volumes.volumeOf(model.pane.folder ?: org.folderworx.data.Volumes.internal)?.location ?: org.folderworx.data.Volumes.internal }
         line(Icons.Default.Delete, "Trash", Place.Bin)
+        val links = model.graph.links
+        if (links.hasBluetooth) {
+            head("My other devices")
+            val known by links.known.collectAsStateWithLifecycle()
+            val up by links.up.collectAsStateWithLifecycle()
+            val sharing by links.sharing.collectAsStateWithLifecycle()
+            known.forEach { k ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        line(Icons.Default.Devices, k.name, null, up[k.id]?.let { "Connected, ${it.label}" } ?: "Not connected", current = here is Place.Folder && here.location.authority == k.id) { close(); model.openDevice(k.id) }
+                    }
+                    IconButton({ close(); model.dialog = Dialog.ForgetDevice(k.id) }) { Icon(Icons.Default.Close, "Forget ${k.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+            line(Icons.Default.Add, "Connect a device", null) { close(); model.dialog = Dialog.ConnectDevice }
+            if (known.isNotEmpty()) Row(
+                Modifier.fillMaxWidth().clickable { links.setSharing(!sharing) }.heightIn(min = 52.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Let my devices connect", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(sharing, { links.setSharing(it) })
+            }
+        }
         head("Network")
         val servers by model.graph.servers.servers.collectAsStateWithLifecycle()
         servers.forEach { s ->

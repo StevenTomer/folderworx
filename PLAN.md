@@ -187,3 +187,14 @@ Each step ends in an installable, tested app and a local commit.
 ## Not in the first release
 
 Cloud drives, FTP/WebDAV, creating RAR or password-protected archives, two-way sync, root access.
+
+## Two devices (0.2.0)
+
+- `link/`: `Secure` (TLS 1.3 with a key per device, and the pairing code), `Channel` (questions and answers on one connection), `Peer`
+  (a device over one or more connections, `Host` answering for this one, `PeerFileSystem`), `Links` (Bluetooth, sharing, known devices),
+  `WifiDirect`, `LinkService`.
+- Bluetooth finds the device and stays connected. Data uses the network both are on, else Wi-Fi Direct, else Bluetooth. Questions
+  that are safe to repeat are asked again over another connection when one breaks.
+- An unknown device is refused unless "Connect a device" is open on both. The code is made from both keys and two random numbers,
+  one of them committed to beforehand.
+- Only storage volumes are reachable. Deleting on the other device is permanent, as on a server.

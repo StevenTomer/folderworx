@@ -34,6 +34,7 @@ import org.folderworx.vfs.ContentFileSystem
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
+import org.folderworx.vfs.listAll
 import java.io.IOException
 
 /** What the browser is being used for. */
@@ -63,6 +64,8 @@ sealed interface Dialog {
     data class ArchivePassword(val archive: Location, val wrong: Boolean, val then: () -> Unit) : Dialog
     data class NewZip(val entries: List<Entry>, val dir: Location) : Dialog
     data object CompareOptions : Dialog
+    data object ConnectDevice : Dialog
+    data class ForgetDevice(val id: String) : Dialog
     data class EditServer(val server: Server?) : Dialog
     data class Connection(val question: ConnectionQuestion, val retry: () -> Unit) : Dialog
 }
@@ -447,6 +450,34 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
                 say(e.message ?: "Could not connect to ${s.name}.")
             }
         }
+    }
+
+    /** Shows the other device next to this one. */
+    fun openDevice(id: String) {
+        val links = graph.links
+        viewModelScope.launch {
+            if (id !in links.up.value) say("Connecting to ${links.nameOf(id)}…")
+            try {
+                val root = org.folderworx.link.Links.at(id)
+                val volumes = withContext(Dispatchers.IO) { graph.devices.listAll(root) }
+                val there = Place.Folder(volumes.singleOrNull()?.location ?: root)
+                if (mode !is Mode.Browse) { pane.go(there); return@launch }
+                if (second == null) toggleTwoPanes()
+                val one = tabs[tab]
+                val two = second!!
+                // Keep whichever side already shows something on this device.
+                if (one.folder?.scheme == Location.PEER && two.folder?.scheme != Location.PEER) one.go(there)
+                else { if (one.folder?.scheme == Location.PEER) one.go(PaneModel.internal); two.go(there) }
+                secondActive = false
+            } catch (e: IOException) {
+                say(e.message ?: "Could not connect to ${links.nameOf(id)}.")
+            }
+        }
+    }
+
+    fun forgetDevice(id: String) {
+        panes().filter { it.folder?.scheme == Location.PEER && it.folder?.authority == id }.forEach { it.go(Place.Home) }
+        graph.scope.launch(Dispatchers.IO) { graph.links.forget(id) }
     }
 
     fun undo(work: Work) = graph.jobs.start(work)
