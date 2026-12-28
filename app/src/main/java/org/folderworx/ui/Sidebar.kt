@@ -1,0 +1,166 @@
+package org.folderworx.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import org.folderworx.data.Prefs
+import org.folderworx.data.Volume
+import org.folderworx.vfs.Location
+
+@Composable
+fun rememberVolumes(model: BrowserModel): List<Volume> {
+    var volumes by remember { mutableStateOf(model.graph.volumes.list()) }
+    LifecycleResumeEffect(Unit) { volumes = model.graph.volumes.list(); onPauseOrDispose { } }
+    return volumes
+}
+
+private fun iconFor(l: Location): ImageVector = when (l.name) {
+    "Download" -> Icons.Default.Download
+    "DCIM" -> Icons.Default.PhotoCamera
+    "Pictures" -> Icons.Default.Image
+    "Music" -> Icons.Default.MusicNote
+    else -> Icons.Default.Folder
+}
+
+@Composable
+fun Sidebar(model: BrowserModel, prefs: Prefs, drop: (DragAndDropEvent, Location) -> Boolean, onSettings: () -> Unit, close: () -> Unit) {
+    val here = model.pane.place
+    fun go(p: Place) { model.pane.go(p); close() }
+
+    @Composable
+    fun line(icon: ImageVector, text: String, place: Place?, note: String? = null, action: () -> Unit = { go(place!!) }) {
+        val target = (place as? Place.Folder)?.location
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp))
+                .background(if (place != null && place == here) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                .then(if (target != null) Modifier.dropTarget(target, drop) else Modifier)
+                .clickable(onClick = action).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+
+    @Composable
+    fun head(text: String) = Text(text, Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        line(Icons.Default.History, "Recent files", Place.Home)
+        if (prefs.favorites.isNotEmpty()) head("Favorites")
+        prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) }
+        head("Device")
+        rememberVolumes(model).forEach { v ->
+            line(if (v.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
+        }
+        line(Icons.Default.Delete, "Trash", Place.Bin)
+        head("App")
+        line(Icons.Default.Settings, "Settings", null) { close(); onSettings() }
+    }
+}
+
+/** Top of the start screen: one tap to any favorite or storage, unless the sidebar is already showing them. */
+@Composable
+fun HomeHeader(model: BrowserModel, prefs: Prefs, shortcuts: Boolean) {
+    @Composable
+    fun card(icon: ImageVector, text: String, l: Location, volume: Volume? = null) = Surface(
+        onClick = { model.pane.go(Place.Folder(l)) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = kindColor(org.folderworx.vfs.FileKind.FOLDER, LocalDark.current))
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (volume != null && volume.total > 0) Text(
+                    "${formatSize(volume.free)} free of ${formatSize(volume.total)}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                )
+            }
+        }
+    }
+    Column {
+        if (shortcuts) FlowRow(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            prefs.favorites.forEach { card(iconFor(it), nameOf(it, model), it) }
+            rememberVolumes(model).forEach { card(if (it.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, it.name, it.location, it) }
+        }
+        SectionTitle(if (model.pane.recent.isEmpty() && !model.pane.loading) "No recent files" else "Recent files")
+    }
+}
+
+@Composable
+fun BinList(pane: PaneModel, modifier: Modifier) {
+    val graph = LocalGraph.current
+    if (pane.trashed.isEmpty() && !pane.loading) {
+        Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text("The trash is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    LazyColumn(modifier) {
+        items(pane.trashed, key = { it.id }) { t ->
+            val on = t.entry.location in pane.selection
+            Row(
+                Modifier.fillMaxWidth().background(if (on) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { pane.toggle(t.entry.location) }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FileIcon(t.entry, 40.dp)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(t.original.name, style = MaterialTheme.typography.bodyLarge)
+                    Text("From ${placeOf(t.original, graph)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Deleted ${formatDate(t.deletedAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}

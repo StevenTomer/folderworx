@@ -1,0 +1,35 @@
+package org.folderworx.data
+
+import android.content.Context
+import android.os.Environment
+import android.os.StatFs
+import android.os.storage.StorageManager
+import org.folderworx.vfs.Location
+
+data class Volume(val name: String, val location: Location, val removable: Boolean, val total: Long, val free: Long)
+
+class Volumes(private val context: Context) {
+    fun list(): List<Volume> {
+        val volumes = context.getSystemService(StorageManager::class.java).storageVolumes.mapNotNull { v ->
+            val dir = v.directory ?: return@mapNotNull null
+            if (v.state != Environment.MEDIA_MOUNTED && v.state != Environment.MEDIA_MOUNTED_READ_ONLY) return@mapNotNull null
+            val stat = runCatching { StatFs(dir.path) }.getOrNull()
+            Volume(
+                if (v.isPrimary) "Internal storage" else v.getDescription(context),
+                Location.local(dir.path), v.isRemovable, stat?.totalBytes ?: 0, stat?.availableBytes ?: 0,
+            )
+        }
+        cached = volumes
+        return volumes
+    }
+
+    @Volatile private var cached: List<Volume>? = null
+    fun roots(): List<String> = (cached ?: list()).map { it.location.path }
+
+    fun volumeOf(l: Location): Volume? = if (!l.isLocal) null else (cached ?: list()).firstOrNull { it.location.contains(l) }
+
+    companion object {
+        val internal get() = Location.local(Environment.getExternalStorageDirectory().path)
+        fun hasAccess() = Environment.isExternalStorageManager()
+    }
+}

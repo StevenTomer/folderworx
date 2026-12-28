@@ -1,0 +1,317 @@
+package org.folderworx.ui
+
+import android.app.Activity
+import android.app.Application
+import android.content.ComponentName
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.folderworx.FolderWorX
+import org.folderworx.data.BUILT_IN
+import org.folderworx.integration.AppChoice
+import org.folderworx.integration.Mime
+import org.folderworx.ops.Moved
+import org.folderworx.ops.Work
+import org.folderworx.vfs.ContentFileSystem
+import org.folderworx.vfs.Entry
+import org.folderworx.vfs.Location
+import java.io.IOException
+
+/** What the browser is being used for. */
+sealed interface Mode {
+    data object Browse : Mode
+    /** Another app asked for a file. */
+    data class Pick(val types: List<String>, val multiple: Boolean) : Mode
+    /** Files were shared to us and need a folder. */
+    data class SaveHere(val uris: List<Uri>) : Mode
+}
+
+data class Clipboard(val items: List<Location>, val cut: Boolean)
+
+sealed interface Dialog {
+    data class NewItem(val dir: Location) : Dialog
+    data class Rename(val entry: Entry) : Dialog
+    data class BatchRename(val entries: List<Entry>, val others: Set<String>) : Dialog
+    data class ConfirmDelete(val entries: List<Entry>, val forGood: Boolean) : Dialog
+    data class Properties(val entries: List<Entry>) : Dialog
+    data class OpenWith(val entry: Entry, val apps: List<AppChoice>, val anyType: Boolean) : Dialog
+    data class GoTo(val text: String) : Dialog
+    data class ConfirmTransfer(val sources: List<Location>, val to: Location, val move: Boolean) : Dialog
+    data object ViewOptions : Dialog
+    data object Filters : Dialog
+    data object Operations : Dialog
+    data object EmptyTrash : Dialog
+}
+
+data class Message(val text: String, val undo: Work? = null)
+
+class BrowserModel(app: Application) : AndroidViewModel(app) {
+    val graph = (app as FolderWorX).graph
+    var mode: Mode = Mode.Browse
+        private set
+
+    val tabs = mutableStateListOf<PaneModel>()
+    var tab by mutableIntStateOf(0); private set
+    var second by mutableStateOf<PaneModel?>(null); private set
+    var secondActive by mutableStateOf(false)
+    var clipboard by mutableStateOf<Clipboard?>(null)
+    var dialog by mutableStateOf<Dialog?>(null)
+    val messages = MutableSharedFlow<Message>(extraBufferCapacity = 8)
+
+    val pane: PaneModel get() = second?.takeIf { secondActive } ?: tabs[tab]
+    val otherPane: PaneModel? get() = if (second == null) null else if (secondActive) tabs[tab] else second
+
+    private var begun = false
+
+    /** Called once the settings are known. */
+    fun begin(m: Mode, at: Location?) {
+        if (begun) {
+            if (at != null) pane.go(Place.Folder(at))
+            return
+        }
+        begun = true
+        mode = m
+        tabs += newPane(at?.let { Place.Folder(it) } ?: if (m is Mode.SaveHere) PaneModel.internal else PaneModel.start(graph))
+        viewModelScope.launch { graph.jobs.changes.collect { dirs -> panes().forEach { it.changed(dirs) } } }
+        viewModelScope.launch {
+            graph.jobs.finished.collect { job ->
+                val text = when {
+                    job.failures.isNotEmpty() -> if (job.failures.size == 1) job.failures[0].reason else "${job.failures.size} items had problems."
+                    job.state == org.folderworx.ops.JobState.CANCELLED -> "Cancelled"
+                    job.work is Work.Trash -> "Moved to the trash"
+                    job.work is Work.Copy -> "Copied" + skipped(job.skipped)
+                    job.work is Work.Move -> "Moved" + skipped(job.skipped)
+                    job.work is Work.Rename || job.work is Work.Restore -> if (job.undo != null) "Renamed" else "Restored"
+                    job.work is Work.Custom -> "Done"
+                    else -> "Deleted"
+                }
+                messages.tryEmit(Message(text, job.undo))
+            }
+        }
+        viewModelScope.launch {
+            graph.settings.prefs.map { Triple(it.showHidden, it.views, it.defaultView) }.distinctUntilChanged().collect {
+                // graph.prefs is fed by the same flow; let it catch up first.
+                kotlinx.coroutines.yield()
+                panes().forEach { p -> p.prefsChanged() }
+            }
+        }
+    }
+
+    private fun skipped(n: Int) = if (n > 0) ", $n skipped" else ""
+    private fun panes() = tabs + listOfNotNull(second)
+
+    private fun newPane(at: Place) = PaneModel(graph, viewModelScope, at) { e ->
+        when (val m = mode) {
+            is Mode.Pick -> m.types.any { Mime.matches(Mime.of(e.location.name), it) }
+            else -> true
+        }
+    }
+
+    // Tabs and panes
+
+    fun addTab() {
+        tabs += newPane(pane.place)
+        tab = tabs.lastIndex
+        secondActive = false
+    }
+
+    fun showTab(i: Int) { tab = i; secondActive = false }
+
+    fun closeTab(i: Int) {
+        if (tabs.size == 1) return
+        tabs.removeAt(i).close()
+        if (tab >= i && tab > 0) tab--
+    }
+
+    fun toggleTwoPanes() {
+        val s = second
+        if (s == null) {
+            if (pane.folder == null) pane.go(PaneModel.internal)
+            second = newPane(pane.place)
+        } else {
+            if (secondActive) tabs[tab].go(s.place)
+            s.close()
+            second = null
+            secondActive = false
+        }
+    }
+
+    fun swapPanes() {
+        val s = second ?: return
+        val a = tabs[tab].place
+        val b = s.place
+        tabs[tab].go(b)
+        s.go(a)
+    }
+
+    // Opening
+
+    fun open(activity: Activity, e: Entry) {
+        val m = mode
+        when {
+            e.isDir -> pane.go(Place.Folder(e.location))
+            m is Mode.SaveHere -> Unit
+            m is Mode.Pick -> if (m.multiple) pane.toggle(e.location) else (activity as PickActivity).deliver(listOf(e.location))
+            else -> viewModelScope.launch { openOutside(activity, e) }
+        }
+    }
+
+    private suspend fun openOutside(activity: Activity, e: Entry) {
+        val saved = graph.prefs.value?.openWith?.get(e.extension)
+        if (saved != null && saved != BUILT_IN) ComponentName.unflattenFromString(saved)?.let {
+            if (launch(activity, e, it)) return
+        }
+        val default = withContext(Dispatchers.IO) { graph.opener.systemDefault(e) }
+        if (default != null && launch(activity, e, default)) return
+        val apps = withContext(Dispatchers.IO) { graph.opener.choices(e) }
+        if (apps.size == 1 && launch(activity, e, apps[0].component)) return
+        chooseApp(e)
+    }
+
+    fun chooseApp(e: Entry, anyType: Boolean = false) {
+        viewModelScope.launch {
+            var any = anyType
+            var apps = withContext(Dispatchers.IO) { graph.opener.choices(e, any) }
+            if (apps.isEmpty() && !any) {
+                any = true
+                apps = withContext(Dispatchers.IO) { graph.opener.choices(e, true) }
+            }
+            dialog = Dialog.OpenWith(e, apps, any)
+        }
+    }
+
+    fun launch(activity: Activity, e: Entry, app: ComponentName): Boolean {
+        val ok = graph.opener.open(activity, e, app)
+        if (ok) graph.scope.launch { graph.settings.addOpened(e.location) }
+        return ok
+    }
+
+    fun rememberApp(e: Entry, app: ComponentName) {
+        if (e.extension.isNotEmpty()) graph.scope.launch { graph.settings.setOpenWith(e.extension, app.flattenToString()) }
+    }
+
+    fun showInFolder(e: Entry) {
+        val parent = e.location.parent ?: return
+        pane.go(Place.Folder(parent))
+        pane.selection = setOf(e.location)
+    }
+
+    // Managing
+
+    fun clip(cut: Boolean) {
+        val s = pane.selection.toList()
+        if (s.isEmpty()) return
+        clipboard = Clipboard(s, cut)
+        pane.selection = emptySet()
+        say(if (cut) "Ready to move ${items(s.size)}. Go to a folder and tap Paste." else "Copied ${items(s.size)}. Go to a folder and tap Paste.")
+    }
+
+    fun paste() {
+        val c = clipboard ?: return
+        val to = pane.folder ?: return
+        transfer(c.items, to, c.cut)
+        if (c.cut) clipboard = null
+    }
+
+    fun transfer(sources: List<Location>, to: Location, move: Boolean) {
+        graph.jobs.start(if (move) Work.Move(sources, to) else Work.Copy(sources, to))
+        panes().forEach { it.selection = emptySet() }
+    }
+
+    fun import(uris: List<Uri>, to: Location) {
+        viewModelScope.launch {
+            val from = withContext(Dispatchers.IO) { uris.map { ContentFileSystem.location(graph.context, it) } }
+            graph.jobs.start(Work.Copy(from, to))
+        }
+    }
+
+    fun askDelete(entries: List<Entry>) {
+        if (entries.isEmpty()) return
+        val canTrash = entries.all { graph.trash.covers(it.location) }
+        dialog = Dialog.ConfirmDelete(entries, !canTrash)
+    }
+
+    fun delete(entries: List<Entry>, forGood: Boolean) {
+        val l = entries.map { it.location }
+        graph.jobs.start(if (forGood) Work.Delete(l) else Work.Trash(l))
+        pane.selection = emptySet()
+    }
+
+    fun askRename() {
+        val s = pane.selected
+        when {
+            s.size == 1 -> dialog = Dialog.Rename(s[0])
+            s.map { it.location.parent }.distinct().size > 1 -> say("Select files from one folder to rename them together.")
+            s.isNotEmpty() -> viewModelScope.launch {
+                val dir = s[0].location.parent!!
+                val chosen = s.mapTo(HashSet()) { it.location }
+                val others = withContext(Dispatchers.IO) {
+                    buildSet { runCatching { graph.vfs.list(dir) { b -> b.forEach { if (it.location !in chosen) add(it.location.name) } } } }
+                }
+                dialog = Dialog.BatchRename(s, others)
+            }
+        }
+    }
+
+    fun rename(steps: List<Pair<Entry, String>>) {
+        val moves = steps.filter { it.first.location.name != it.second }
+            .map { (e, n) -> Moved(e.location, e.location.parent!!.child(n)) }
+        if (moves.isNotEmpty()) graph.jobs.start(Work.Rename(moves))
+        pane.selection = emptySet()
+    }
+
+    fun create(dir: Location, name: String, folder: Boolean) {
+        viewModelScope.launch {
+            try {
+                val l = dir.child(name)
+                withContext(Dispatchers.IO) {
+                    val fs = graph.vfs[dir]
+                    if (fs.stat(l) != null) throw IOException("“$name” already exists.")
+                    if (folder) fs.mkdir(l) else fs.output(l).close()
+                }
+                graph.jobs.notifyChanged(setOf(l))
+                pane.selection = setOf(l)
+            } catch (e: IOException) {
+                say(e.message ?: "That could not be created.")
+            } catch (_: IllegalArgumentException) {
+                say("That name can’t be used.")
+            }
+        }
+    }
+
+    fun undo(work: Work) = graph.jobs.start(work)
+    fun say(text: String) { messages.tryEmit(Message(text)) }
+
+    fun toggleFavorite(l: Location) {
+        val now = graph.prefs.value?.favorites.orEmpty()
+        graph.scope.launch { graph.settings.setFavorites(if (l in now) now - l else now + l) }
+    }
+
+    /** Goes to a typed path or address. */
+    fun goTo(text: String) {
+        val l = Location.parse(text.trim())
+        if (l == null) {
+            say("That is not a path this app understands.")
+            return
+        }
+        viewModelScope.launch {
+            val e = withContext(Dispatchers.IO) { runCatching { graph.vfs.stat(l) }.getOrNull() }
+            when {
+                e == null -> say("Nothing was found at ${l.path}.")
+                e.isDir -> pane.go(Place.Folder(l))
+                else -> showInFolder(e)
+            }
+        }
+    }
+}

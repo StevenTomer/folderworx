@@ -1,0 +1,45 @@
+package org.folderworx
+
+import android.app.Application
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import org.folderworx.data.Settings
+import org.folderworx.data.Volumes
+import org.folderworx.integration.Opener
+import org.folderworx.ops.Jobs
+import org.folderworx.ops.Trash
+import org.folderworx.search.DeviceIndex
+import org.folderworx.ui.Thumbnails
+import org.folderworx.vfs.ContentFileSystem
+import org.folderworx.vfs.LocalFileSystem
+import org.folderworx.vfs.Location
+import org.folderworx.vfs.Vfs
+
+class FolderWorX : Application() {
+    val graph by lazy { AppGraph(this) }
+}
+
+/** App-wide objects. File operations outlive any one screen. */
+class AppGraph(val context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val settings = Settings(context)
+    /** Null until the settings have been read. */
+    val prefs = settings.prefs.stateIn(scope, SharingStarted.Eagerly, null)
+    val volumes = Volumes(context)
+    private val local = LocalFileSystem()
+    val vfs = Vfs().register(Location.LOCAL, local).register(ContentFileSystem.SCHEME, ContentFileSystem(context))
+    val trash = Trash(local) { volumes.roots() }
+    val jobs = Jobs(context, scope, vfs, trash)
+    val index = DeviceIndex(context, vfs)
+    val thumbnails = Thumbnails(context, vfs)
+    val opener = Opener(context, vfs)
+
+    init {
+        scope.launch(Dispatchers.IO) { thumbnails.trim() }
+    }
+}
