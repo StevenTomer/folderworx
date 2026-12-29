@@ -24,6 +24,7 @@ class GoogleAddresses(
     val login: String = "https://accounts.google.com/o/oauth2/v2/auth",
     val token: String = "https://oauth2.googleapis.com/token",
     val drive: String = "https://www.googleapis.com/drive/v3",
+    val upload: String = "https://www.googleapis.com/upload/drive/v3",
 )
 
 /** The access key somebody made for themselves on Google's pages. */

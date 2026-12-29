@@ -14,8 +14,8 @@ android {
         applicationId = "org.folderworx"
         minSdk = 30
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.4.0-test1"
+        versionCode = 8
+        versionName = "0.4.0-test2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

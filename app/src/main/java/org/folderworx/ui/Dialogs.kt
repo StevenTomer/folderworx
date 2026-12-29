@@ -166,7 +166,9 @@ private fun NewItemDialog(model: BrowserModel, d: Dialog.NewItem, close: () -> U
 private fun DeleteDialog(model: BrowserModel, d: Dialog.ConfirmDelete, close: () -> Unit) {
     var forGood by remember { mutableStateOf(d.forGood) }
     val what = if (d.entries.size == 1) "“${d.entries[0].name}”" else items(d.entries.size)
-    Ask(
+    val own = if (d.forGood) d.entries.map { model.graph.vfs[it.location].ownTrash }.distinct().singleOrNull() else null
+    if (own != null) Ask("Move $what to $own?", "You can bring it back there for a while.", "Move to trash", close) { model.delete(d.entries, true) }
+    else Ask(
         if (forGood) "Delete $what for good?" else "Move $what to the trash?",
         if (forGood) "This can’t be undone." else "You can bring it back from the trash.", if (forGood) "Delete" else "Move to trash", close,
         content = {

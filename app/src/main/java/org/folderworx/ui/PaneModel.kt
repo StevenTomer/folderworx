@@ -316,6 +316,18 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
                         .forEach { found.putIfAbsent(it.location, Hit(it, place(it))) }
                     publish()
                 }
+                if (here != null && !here.isLocal && q.literals.isNotEmpty()) {
+                    val job = coroutineContext[Job]!!
+                    withContext(Dispatchers.IO) {
+                        // Only a head start; what it misses is found below.
+                        try {
+                            graph.vfs[here].search(here, q.literals) { e ->
+                                job.ensureActive()
+                                if (wanted(e)) scope.launch { if (job.isActive && found.putIfAbsent(e.location, Hit(e, place(e))) == null) publish() }
+                            }
+                        } catch (_: java.io.IOException) { }
+                    }
+                }
                 // The index can miss files, so look for ourselves too: this folder first, then the rest.
                 val roots = listOfNotNull(here) +
                     if (here == null || here.isLocal) graph.volumes.roots().map { Location.local(it) }.filter { it != here } else emptyList()

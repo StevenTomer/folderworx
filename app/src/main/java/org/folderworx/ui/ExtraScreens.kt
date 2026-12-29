@@ -257,7 +257,7 @@ fun CompareScreen(model: BrowserModel, prefs: Prefs, job: CompareJob, close: () 
                     Column {
                         Text("${n(Action.ADD)} new, ${n(Action.REPLACE)} replaced, ${n(Action.REMOVE)} deleted. The other folder is not changed.")
                         if (n(Action.REPLACE) > 0) Text("Replaced files can’t be brought back.", Modifier.padding(top = 8.dp))
-                        if (n(Action.REMOVE) > 0) Text(if (trash) "Deleted items go to the trash." else "There is no trash here. Deleted items are gone for good.", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
+                        if (n(Action.REMOVE) > 0) Text(if (trash) "Deleted items go to the trash." else model.graph.vfs[plan.to].ownTrash?.let { "Deleted items go to $it." } ?: "There is no trash here. Deleted items are gone for good.", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
                     }
                 },
                 confirmButton = { TextButton({ sure = false; close(); model.sync(plan) }) { Text("Sync") } },

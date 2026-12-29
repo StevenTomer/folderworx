@@ -47,7 +47,7 @@ private val steps = listOf(
     Step("Tap “Enable” to turn on Google Drive for it.", "$CONSOLE/apis/library/drive.googleapis.com"),
     Step("Tap “Get started”. Enter a name and your e-mail address, and choose “External”.", "$CONSOLE/auth/overview", "FolderWorX"),
     Step("Tap “Add or remove scopes”, paste this line at the bottom, then tap “Add to table”, “Update” and “Save”.", "$CONSOLE/auth/scopes", GoogleSignIn.SCOPE),
-    Step("Tap “Publish app”, or you would have to sign in again every week. Nothing has to be sent in for verification.", "$CONSOLE/auth/audience"),
+    Step("Tap “Publish app”, or you would have to sign in again every week. Google then says that the app requires verification. You can ignore that: nothing has to be submitted. If it asks for a home page or a privacy policy first, enter this address on its “Branding” page.", "$CONSOLE/auth/audience", "https://github.com/StevenTomer/folderworx"),
     Step("Tap “Create client”, choose the type “Desktop app”, and download the JSON file it offers at the end. Google shows it only once.", "$CONSOLE/auth/clients"),
 )
 
@@ -89,7 +89,7 @@ fun GoogleDialog(model: BrowserModel, existing: Server?, note: String?, close: (
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (waiting != null) {
                     Text("Sign in in the browser, then come back here.")
-                    Text("Google warns that it hasn’t verified the app. That is because the key is your own: tap “Advanced”, then “Go to FolderWorX”, and allow access to Google Drive.")
+                    Text("Google warns that it hasn’t verified the app. That is because the key is your own: tap “Advanced”, then “Go to FolderWorX (unsafe)”, and allow access to Google Drive.")
                     Text("If the browser ends on a page that can’t be reached, copy its address and paste it here:", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(pasted, { pasted = it; if (it.isNotBlank()) problem = if (waiting.offer(it)) null else "That is not the address from this sign-in." }, Modifier.fillMaxWidth(), label = { Text("Address from the browser") }, singleLine = true)
                 } else if (key != null) {
@@ -105,7 +105,7 @@ fun GoogleDialog(model: BrowserModel, existing: Server?, note: String?, close: (
                             Text("${i + 1}. ${s.text}")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton({ browse(s.page) }) { Text("Open page ${i + 1}") }
-                                s.copy?.let { c -> TextButton({ scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("", c))) } }) { Text(if (c.startsWith("https")) "Copy line" else "Copy “$c”") } }
+                                s.copy?.let { c -> TextButton({ scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("", c))) } }) { Text(if (c.startsWith("https")) "Copy address" else "Copy “$c”") } }
                             }
                         }
                         Text("Then choose the downloaded file above. Don’t give it to anyone.")

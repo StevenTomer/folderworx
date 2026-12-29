@@ -5,17 +5,12 @@ import okhttp3.Challenge
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
-import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.BufferedSink
-import okio.Pipe
-import okio.buffer
 import org.folderworx.vfs.AccessException
 import org.folderworx.vfs.EditedCopy
 import org.folderworx.vfs.Entry
@@ -42,9 +37,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.SAXParserFactory
 
@@ -243,58 +236,14 @@ class DavFileSystem(private val servers: ServerDirectory, private val temp: () -
     /** What is sent only once can't be repeated if the server finds the login outdated, so that is settled first. */
     private fun renew(l: Location) { if (client(l.authority).login?.isOneTime == true) runCatching { stat(l.parent!!) } }
 
-    private class Stream(private val size: Long, val pipe: Pipe) : RequestBody() {
-        @Volatile var started = false
-        override fun contentType(): MediaType = BINARY
-        override fun contentLength() = size
-        // With an unknown login the server is asked before anything is sent, so a refusal costs nothing.
-        override fun isOneShot() = true
-        override fun writeTo(sink: BufferedSink) { started = true; sink.writeAll(pipe.source) }
-    }
-
     override fun output(location: Location, size: Long): OutputStream {
         if (size < 0) return output(location)
         renew(location)
-        val pipe = Pipe(1L shl 20)
-        val done = CompletableFuture<Unit>()
-        Thread({
-            try {
-                send(location, false) {
-                    if (it.login?.isKnown == false) header("Expect", "100-continue")
-                    put(Stream(size, pipe))
-                }.use { if (!it.isSuccessful) throw problem(location, it.code) }
-                done.complete(Unit)
-            } catch (e: Throwable) {
-                done.completeExceptionally(e as? IOException ?: IOException("“${location.name}” could not be sent.", e))
-            } finally {
-                // Wakes up whoever is still writing.
-                pipe.cancel()
-            }
-        }, "dav put").apply { isDaemon = true }.start()
-        fun finish() {
-            try { done.get(5, TimeUnit.MINUTES) } catch (e: ExecutionException) { throw e.cause!! } catch (e: java.util.concurrent.TimeoutException) { throw IOException("The server did not answer.", e) }
-        }
-        val sink = pipe.sink.buffer()
-        return object : OutputStream() {
-            private var closed = false
-            private var sent = 0L
-            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
-            override fun write(b: ByteArray, off: Int, len: Int) {
-                try { sink.write(b, off, len); sink.emitCompleteSegments(); sent += len } catch (e: IOException) {
-                    closed = true
-                    // The reason is on the other side.
-                    finish()
-                    throw e
-                }
-            }
-            override fun close() {
-                if (closed) return
-                closed = true
-                // Fewer bytes than promised: break it off, so that the server doesn't keep half a file.
-                if (sent != size) { pipe.cancel(); runCatching { finish() }; throw IOException("“${location.name}” changed while it was being copied.") }
-                try { sink.close() } catch (_: IOException) { /* finish() knows why */ }
-                finish()
-            }
+        return upload(location.name, size) { body ->
+            send(location, false) {
+                if (it.login?.isKnown == false) header("Expect", "100-continue")
+                put(body)
+            }.use { if (!it.isSuccessful) throw problem(location, it.code) }
         }
     }
 
@@ -384,7 +333,7 @@ class DavFileSystem(private val servers: ServerDirectory, private val temp: () -
                 else -> return r
             }
             val body = chain.request().body
-            if (body is Stream && body.started) return r
+            if (body is PipedBody && body.started) return r
             r.close()
             return chain.proceed(signed(chain.request()))
         }
@@ -423,7 +372,6 @@ class DavFileSystem(private val servers: ServerDirectory, private val temp: () -
 
     internal companion object {
         private val XML = "application/xml; charset=utf-8".toMediaType()
-        private val BINARY = "application/octet-stream".toMediaType()
 
         /** Reads a "multistatus" answer as it arrives, since a big folder's is long. */
         fun parse(s: InputStream, each: (Found) -> Unit) {

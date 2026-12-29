@@ -1,7 +1,9 @@
 package org.folderworx
 
 import org.folderworx.net.DavFileSystem
+import org.folderworx.net.DriveFileSystem
 import org.folderworx.net.FtpFileSystem
+import org.folderworx.net.GoogleKey
 import org.folderworx.net.HostKeyChanged
 import org.folderworx.net.HostKeyUnknown
 import org.folderworx.net.PasswordNeeded
@@ -62,7 +64,7 @@ object TestServers : ServerDirectory {
 @RunWith(Parameterized::class)
 class FileSystemContractTest(private val kind: String) {
     companion object {
-        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "old sftp", "smb", "smb guest", "device", "ftp", "ftps", "dav", "davs")
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "old sftp", "smb", "smb guest", "device", "drive", "ftp", "ftps", "dav", "davs")
     }
 
     private val sftp = SftpFileSystem(TestServers)
@@ -71,11 +73,17 @@ class FileSystemContractTest(private val kind: String) {
     private val temp = { java.io.File.createTempFile("fwx", null) }
     private val ftp = FtpFileSystem(TestServers, temp)
     private val dav = DavFileSystem(TestServers, temp)
-    private val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav)
+    private val google by lazy { FakeDrive() }
+    private val drive by lazy { DriveFileSystem(object : ServerDirectory {
+        val account = Server("drive", Location.GDRIVE, "", "www.googleapis.com", 443, "a@b.c")
+        override fun find(id: String) = account
+        override fun secrets(server: Server) = Secrets("again", GoogleKey("id", "secret").save())
+    }, temp, google.addresses).also { vfs.register(Location.GDRIVE, it) } }
+    private val vfs: Vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav)
     private val device by lazy { Pair2(Files.createTempDirectory("fwx").toString()).also { vfs.register(Location.PEER, it.fs) } }
 
     private fun test(block: (FileSystem, Location) -> Unit) {
-        if (kind != "local" && kind != "device") assumeTrue("needs the test server", TestServers.available)
+        if (kind != "local" && kind != "device" && kind != "drive") assumeTrue("needs the test server", TestServers.available)
         when (kind) { "sftp", "old sftp" -> TestServers.trust(kind, sftp::home); "ftps" -> TestServers.trust(kind, ftp::home); "davs" -> TestServers.trust(kind, dav::home) }
         val parent = when (kind) {
             "local" -> Location.local(Files.createTempDirectory("fwx").toString())
@@ -84,6 +92,7 @@ class FileSystemContractTest(private val kind: String) {
             "ftp", "ftps" -> ftp.home(kind).child("files")
             "dav", "davs" -> dav.home(kind)
             "device" -> device.at("/Internal storage")
+            "drive" -> drive.home("drive")
             else -> TestServers.guest.at("/public")
         }
         val fs = vfs[parent]
@@ -179,7 +188,7 @@ class FileSystemContractTest(private val kind: String) {
         assumeTrue(kind != "local")
         val here = Location.local(Files.createTempDirectory("fwx").toString())
         val data = Random(3).nextBytes(8_000_000)
-        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority); ftp.forget(dir.authority); dav.forget(dir.authority); if (kind == "device") device.raw.last().close() }
+        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority); ftp.forget(dir.authority); dav.forget(dir.authority); if (kind == "device") device.raw.last().close(); if (kind == "drive") drive.forget("drive") }
         fun cut(after: Long) = object : Control {
             var cut = false
             override fun progress(p: org.folderworx.ops.Progress) { if (!cut && p.bytes > after) { cut = true; drop() } }

@@ -63,6 +63,14 @@ interface FileSystem {
     /** Gives [to] the same access rights as [from], where there are any. */
     fun copyRights(from: Location, to: Location) {}
 
+    /** Set when deleted things can be brought back on the server, to what it calls the place they go to. */
+    val ownTrash: String? get() = null
+    /** Puts a folder there with all that is in it. False if that isn't possible in one go. */
+    fun discard(location: Location): Boolean = false
+
+    /** Hands over what the server's own search finds below [dir], which may not be everything. */
+    fun search(dir: Location, words: List<String>, each: (Entry) -> Unit) {}
+
     /** Free bytes at this place, or null when unknown. */
     fun freeSpace(location: Location): Long? = null
 

@@ -12,6 +12,8 @@ Made for touch, on phones and tablets alike.
 - **Servers**: Windows and Samba shares (SMB 2 and 3), SFTP with a password or a private key, FTP with or without
   encryption (FTPS), and WebDAV, which Nextcloud, ownCloud and many network drives offer. They work like any
   other folder, and they also appear in Android's own Open and Save dialogs, so every app can use them.
+- **Google Drive**: with an access key of your own, which is free and takes about ten minutes to make; the app shows how.
+  Google's own documents open as Word, Excel and PowerPoint files.
 - **Manage**: copy, move, rename many files at once with a preview, trash with undo, tabs, sortable columns, compact list
   and thumbnails. Copies run in the background and can be paused. A file only gets its name once it is complete, and a
   move deletes the original only after the copy has arrived.

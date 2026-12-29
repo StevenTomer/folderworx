@@ -211,3 +211,15 @@ Cloud drives, FTP/WebDAV (both added in 0.3.0), creating RAR or password-protect
 - Deleting: WebDAV servers delete full folders without asking, so the app looks first. FTP servers pass off links as folders when asked
   directly, so the parent's listing decides.
 - Dates: most WebDAV servers can't keep a file's date, and old FTP servers list it only roughly. Comparing then goes by size.
+
+## Google Drive (0.4.0)
+
+- Google only reviews apps for full Drive access at great effort, and limits unreviewed ones to 100 people. So everyone makes a key
+  of their own (type "Desktop app"), which the app reads from the file Google offers. No Google library is needed.
+- `net/GoogleLogin`: sign-in in the browser with PKCE; the answer comes back over 127.0.0.1 (Android 17 wants
+  `USE_LOOPBACK_INTERFACE` for that), or is pasted. The network part waits until the app is on screen again.
+- `net/DriveFileSystem`: Drive knows files by id, and allows the same name twice and slashes in names. Paths are made up from the
+  folder lists; of two equal names the older one keeps it. What the app changed itself is remembered for a minute, as Google's lists lag.
+- Existing files get new contents rather than being replaced, so they stay shared and keep their versions. Deleting means Drive's trash.
+- Google's own documents are converted when read and can't be written.
+- `FakeDrive` in the unit tests runs the shared file system tests without Google.

@@ -257,7 +257,7 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
         for (l in targets) {
             attempt(l) {
                 val e = vfs.stat(l) ?: throw NotFoundException(l)
-                if (deleteTree(e)) done++
+                if (e.isDir && !e.isLink && vfs[l].discard(l) || deleteTree(e)) done++
             }
             count(0)
         }

@@ -135,6 +135,84 @@ class DriveTest {
         assertNull(fs.stat(mine.child("nowhere")))
     }
 
+    private val fake = FakeDrive()
+    private val real = DriveFileSystem(object : ServerDirectory {
+        override fun find(id: String) = server
+        override fun secrets(server: Server) = Secrets("again", key.save())
+    }, { File.createTempFile("fwx", null) }, fake.addresses)
+
+    @Test fun savingKeepsTheFile() {
+        val f = fake.add("notes.txt", "text/plain", data = "old".toByteArray())
+        real.output(mine.child("notes.txt"), 3).use { it.write("new".toByteArray()) }
+        // The same file with new contents, not another one: so it stays shared and keeps its history.
+        assertEquals(listOf(f.id), fake.items.keys.toList())
+        assertEquals("new", f.data!!.decodeToString())
+        // Its type is known even while it still has a passing name.
+        real.output(mine.child(".p.png.fwxpart"), 1).use { it.write(1) }
+        assertEquals("image/png", fake.items.values.first { it.id != f.id }.mime)
+    }
+
+    @Test fun halfFilesNeverArrive() {
+        val o = real.output(mine.child("a"), 10)
+        o.write(1)
+        assertTrue(failure { o.close() } is IOException)
+        assertTrue(fake.items.isEmpty())
+    }
+
+    @Test fun deletedFoldersGoToTheTrashInOnePiece() {
+        val d = fake.add("d", "application/vnd.google-apps.folder"); val x = fake.add("x", "text/plain", d.id, byteArrayOf(1))
+        val vfs = org.folderworx.vfs.Vfs().register(Location.GDRIVE, real)
+        assertTrue(org.folderworx.ops.Transfer(vfs, object : org.folderworx.ops.Control {}).delete(listOf(mine.child("d"))).failures.isEmpty())
+        assertTrue(d.trashed); assertFalse(x.trashed)
+        assertNull(real.stat(mine.child("d"))); assertNull(real.stat(mine.child("d").child("x")))
+        // A new one of the same name is not mistaken for the old one.
+        real.mkdir(mine.child("d"))
+        assertTrue(real.listAll(mine.child("d")).isEmpty())
+    }
+
+    @Test fun googlesOwnDocuments() {
+        val doc = fake.add("Letter", "application/vnd.google-apps.document")
+        val l = mine.child("Letter.docx")
+        assertTrue("Google’s own" in failure { real.output(l, 1) }!!.message!!)
+        assertTrue("Google’s own" in failure { real.open(l, true) }!!.message!!)
+        real.rename(l, mine.child("Post.docx"))
+        assertEquals("Post", doc.name)
+        real.delete(mine.child("Post.docx"), false)
+        assertTrue(doc.trashed)
+    }
+
+    @Test fun theTopIsNotTouched() {
+        assertTrue(failure { real.delete(mine, true) } is IOException); assertTrue(failure { real.discard(mine) } is IOException)
+        assertTrue(failure { real.rename(mine, mine.parent!!.child("x")) } is IOException)
+        assertTrue(failure { real.mkdir(mine.parent!!.child("x")) } is IOException)
+        assertTrue(failure { real.output(mine.parent!!.child(DriveFileSystem.SHARED.drop(1)).child("x"), 1) } is IOException)
+    }
+
+    @Test fun changesMadeElsewhereAreNoticed() {
+        val a = fake.add("a", "text/plain", data = byteArrayOf(1))
+        assertEquals(1L, real.stat(mine.child("a"))!!.size)
+        a.trashed = true
+        fake.add("a", "text/plain", data = byteArrayOf(1, 2))
+        assertEquals(2L, real.stat(mine.child("a"))!!.size)
+    }
+
+    @Test fun searchFindsThePlaceToo() {
+        val d = fake.add("Trips", "application/vnd.google-apps.folder"); val e = fake.add("2024", "application/vnd.google-apps.folder", d.id)
+        fake.add("rome tickets.pdf", "application/pdf", e.id, byteArrayOf(1)); fake.add("tickets.txt", "text/plain", data = byteArrayOf(1)); fake.add("other", "text/plain", data = byteArrayOf(1))
+        fun hits(l: Location) = buildList { real.search(l, listOf("tick")) { add(it.location.path) } }.sorted()
+        assertEquals(listOf("/My Drive/Trips/2024/rome tickets.pdf", "/My Drive/tickets.txt"), hits(mine))
+        assertEquals(listOf("/My Drive/Trips/2024/rome tickets.pdf"), hits(mine.child("Trips")))
+    }
+
+    @Test fun copyingManyFilesAsksLittle() {
+        val here = java.nio.file.Files.createTempDirectory("fwx").toFile()
+        repeat(20) { File(here, "f$it").writeText("n$it") }
+        val vfs = org.folderworx.vfs.Vfs().register(Location.LOCAL, org.folderworx.vfs.LocalFileSystem()).register(Location.GDRIVE, real)
+        assertTrue(org.folderworx.ops.Transfer(vfs, object : org.folderworx.ops.Control {}).copy(here.listFiles()!!.map { Location.local(it.path) }, mine).failures.isEmpty())
+        assertEquals(20, fake.items.size)
+        assertTrue("${fake.calls} requests", fake.calls.get() <= 20 * 4 + 5)
+    }
+
     @Test fun troubleIsExplained() {
         files = { json("""{"error":{"code":403,"message":"x","errors":[{"reason":"accessNotConfigured"}]}}""", 403) }
         assertTrue("Enable" in failure { fs.listAll(mine) }!!.message!!)
