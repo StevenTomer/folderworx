@@ -42,6 +42,7 @@ object TestServers : ServerDirectory {
     val smb = add(Server("smb", Location.SMB, "", "127.0.0.1", 4445, "tester"))
     val guest = add(Server("guest", Location.SMB, "", "127.0.0.1", 4445))
     val sftp = add(Server("sftp", Location.SFTP, "", "127.0.0.1", 2222, "tester"))
+    val oldSftp = add(Server("old sftp", Location.SFTP, "", "127.0.0.1", 2124, "tester"))
     val ftp = add(Server("ftp", Location.FTP, "", "127.0.0.1", 2122, "tester", encrypted = false))
     val ftps = add(Server("ftps", Location.FTP, "", "127.0.0.1", 2121, "tester"))
     val dav = add(Server("dav", Location.DAV, "", "127.0.0.1", 8080, "tester", encrypted = false))
@@ -61,7 +62,7 @@ object TestServers : ServerDirectory {
 @RunWith(Parameterized::class)
 class FileSystemContractTest(private val kind: String) {
     companion object {
-        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "smb", "smb guest", "device", "ftp", "ftps", "dav", "davs")
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "old sftp", "smb", "smb guest", "device", "ftp", "ftps", "dav", "davs")
     }
 
     private val sftp = SftpFileSystem(TestServers)
@@ -75,10 +76,10 @@ class FileSystemContractTest(private val kind: String) {
 
     private fun test(block: (FileSystem, Location) -> Unit) {
         if (kind != "local" && kind != "device") assumeTrue("needs the test server", TestServers.available)
-        when (kind) { "sftp" -> TestServers.trust(kind, sftp::home); "ftps" -> TestServers.trust(kind, ftp::home); "davs" -> TestServers.trust(kind, dav::home) }
+        when (kind) { "sftp", "old sftp" -> TestServers.trust(kind, sftp::home); "ftps" -> TestServers.trust(kind, ftp::home); "davs" -> TestServers.trust(kind, dav::home) }
         val parent = when (kind) {
             "local" -> Location.local(Files.createTempDirectory("fwx").toString())
-            "sftp" -> sftp.home("sftp").child("files")
+            "sftp", "old sftp" -> sftp.home(kind).child("files")
             "smb" -> TestServers.smb.at("/media")
             "ftp", "ftps" -> ftp.home(kind).child("files")
             "dav", "davs" -> dav.home(kind)

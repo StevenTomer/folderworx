@@ -1,6 +1,8 @@
 package org.folderworx.net
 
 import net.schmizz.keepalive.KeepAliveProvider
+import com.hierynomus.sshj.key.KeyAlgorithms
+import com.hierynomus.sshj.transport.mac.Macs
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.sftp.FileAttributes
@@ -57,7 +59,12 @@ class SftpFileSystem(private val servers: ServerDirectory) : FileSystem {
     private fun connect(server: Server): Connection {
         ensureProvider()
         val secrets = servers.secrets(server) ?: throw PasswordNeeded(server, false)
-        val config = DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE }
+        val config = DefaultConfig().apply {
+            keepAliveProvider = KeepAliveProvider.KEEP_ALIVE
+            // Servers from before 2017 may have nothing newer. These come last, so they are only used where there is no other way.
+            keyAlgorithms = keyAlgorithms + KeyAlgorithms.SSHRSA()
+            macFactories = macFactories + Macs.HMACSHA1()
+        }
         val ssh = SSHClient(config).apply {
             connectTimeout = 10_000
             timeout = 30_000

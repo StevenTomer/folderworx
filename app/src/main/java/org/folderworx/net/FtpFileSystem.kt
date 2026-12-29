@@ -113,9 +113,31 @@ class FtpFileSystem(private val servers: ServerDirectory, private val temp: () -
         }
 
         override fun _openDataConnection_(command: String?, arg: String?): Socket? {
-            val plain = super._openDataConnection_(command, arg) ?: return null
+            val plain = try {
+                super._openDataConnection_(command, arg)
+            } catch (e: java.net.SocketException) {
+                again(command, arg, e)
+            } catch (e: java.net.SocketTimeoutException) {
+                again(command, arg, e)
+            } ?: return null
             data = plain
             return if (protect) try { secured(plain) } catch (e: IOException) { runCatching { plain.close() }; throw e } else plain
+        }
+
+        /** Some firewalls only know the older way of agreeing on a port, and let nothing else through. */
+        private fun again(command: String?, arg: String?, first: IOException): Socket? {
+            // Without an answer to the main connection there is no point.
+            if (!FTPReply.isPositiveCompletion(replyCode) || _socket_.isClosed) throw first
+            val blocked = "${server.name} accepted the login, but its firewall seems to block the extra connection FTP needs for lists and files. If the server offers SFTP, use that; otherwise its passive ports have to be opened."
+            if (!isUseEPSVwithIPv4) throw IOException(blocked, first)
+            isUseEPSVwithIPv4 = false
+            return try {
+                super._openDataConnection_(command, arg)
+            } catch (e: java.net.SocketException) {
+                throw if (FTPReply.isPositiveCompletion(replyCode)) IOException(blocked, e) else e
+            } catch (e: java.net.SocketTimeoutException) {
+                throw if (FTPReply.isPositiveCompletion(replyCode)) IOException(blocked, e) else e
+            }
         }
 
         /** Also ends whatever is still being sent. */
@@ -290,7 +312,7 @@ class FtpFileSystem(private val servers: ServerDirectory, private val temp: () -
                 val broken = e is java.net.SocketException || e is java.net.SocketTimeoutException || e is FTPConnectionClosedException || e is javax.net.ssl.SSLException || e is java.io.EOFException
                 good = !broken
                 // One that sat idle may have been closed by the server without us noticing.
-                if (!broken || fresh) throw if (broken) IOException("The connection to the server was lost.", e) else e
+                if (!broken || fresh) throw if (broken) IOException("The connection to the server was lost: ${e.message ?: e.javaClass.simpleName}", e) else e
             } finally {
                 if (!(done && keep)) pool.give(c, good)
             }

@@ -42,7 +42,7 @@ data class Server(
 data class Secrets(val password: String = "", val privateKey: String = "")
 
 /** What somebody typed or pasted as an address, taken apart. What it doesn't say is null. */
-data class Address(val host: String, val port: Int?, val path: String, val scheme: String?, val encrypted: Boolean?) {
+data class Address(val host: String, val port: Int?, val path: String, val scheme: String?, val encrypted: Boolean?, val user: String? = null) {
     companion object {
         private val kinds = mapOf(
             "smb" to (Location.SMB to null), "sftp" to (Location.SFTP to null), "ssh" to (Location.SFTP to null), "ftp" to (Location.FTP to null),
@@ -59,10 +59,13 @@ data class Address(val host: String, val port: Int?, val path: String, val schem
             // Web addresses spell special characters as %20 and the like; the others are typed as they are.
             val path = if (kind?.first == Location.DAV) unescape(raw.substringBefore('?').substringBefore('#').trim('/')) else raw
             var host = rest.substringBefore('/')
+            // A password in an address is left out on purpose: it would be on screen, and kept without asking.
+            val user = if ('@' in host) host.substringBeforeLast('@').substringBefore(':').trim().ifEmpty { null } else null
+            host = host.substringAfterLast('@')
             var port: Int? = null
             // An IPv6 address has colons of its own.
             Regex("""^(\[.*]|[^:]*):(\d{1,5})$""").find(host)?.let { host = it.groupValues[1]; port = it.groupValues[2].toInt() }
-            return Address(host.removeSurrounding("[", "]"), port, if (path.isEmpty()) "" else "/$path", kind?.first, kind?.second)
+            return Address(host.removeSurrounding("[", "]"), port, if (path.isEmpty()) "" else "/$path", kind?.first, kind?.second, user)
         }
 
         internal fun unescape(s: String): String = runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)

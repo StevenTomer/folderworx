@@ -108,8 +108,9 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
     /** People paste whole addresses, which also say what kind of server it is. */
     fun address(text: String) {
         server = server.copy(host = text)
-        if ("://" !in text) return
         val a = Address.parse(text)
+        a.user?.let { server = server.copy(user = it) }
+        if ("://" !in text) return
         a.scheme?.let { if (it != server.scheme) scheme(it) }
         a.encrypted?.let { if (it != server.encrypted) encrypt(it) }
         a.port?.let { port = it.toString() }
