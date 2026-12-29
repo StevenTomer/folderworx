@@ -159,6 +159,21 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
         if (places.last() != place) moveTo(places.last())
     }
 
+    /** Refreshing because somebody asked for it, which has to show even if nothing has changed. */
+    var refreshing by mutableStateOf(false); private set
+
+    fun pull() {
+        refreshing = true
+        refresh()
+        val job = loadJob
+        scope.launch {
+            // Local folders are read in no time; without a moment's wait it would look as if nothing had happened.
+            delay(400)
+            job?.join()
+            refreshing = false
+        }
+    }
+
     fun refresh() {
         load(quiet = error == null)
         if (showsHits) search()
