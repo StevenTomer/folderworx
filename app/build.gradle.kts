@@ -14,8 +14,8 @@ android {
         applicationId = "org.folderworx"
         minSdk = 30
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.3.1"
+        versionCode = 7
+        versionName = "0.4.0-test1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -78,6 +78,9 @@ dependencies {
     runtimeOnly(libs.slf4j.nop)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
+    // Android has this built in, but only on devices.
+    testImplementation(libs.json)
+    testImplementation(libs.mockwebserver)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

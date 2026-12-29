@@ -49,6 +49,8 @@ slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 libarchive = { module = "me.zhanghai.android.libarchive:library", version.ref = "libarchive" }
 sora-editor = { module = "io.github.rosemoe:editor", version.ref = "sora" }
 chardet = { module = "com.github.albfernandez:juniversalchardet", version.ref = "chardet" }
+mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+json = { module = "org.json:json", version = "20250517" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

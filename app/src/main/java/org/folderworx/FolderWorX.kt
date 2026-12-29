@@ -16,6 +16,7 @@ import org.folderworx.archive.Packing
 import org.folderworx.link.Links
 import org.folderworx.link.PeerFileSystem
 import org.folderworx.net.DavFileSystem
+import org.folderworx.net.DriveFileSystem
 import org.folderworx.net.FtpFileSystem
 import org.folderworx.net.ServerStore
 import org.folderworx.net.SftpFileSystem
@@ -50,8 +51,9 @@ class AppGraph(val context: Context) {
     private val temp = { File.createTempFile("edit", null, edits.apply { mkdirs() }) }
     val ftp = FtpFileSystem(servers, temp)
     val dav = DavFileSystem(servers, temp)
+    val drive = DriveFileSystem(servers, temp)
     val vfs = Vfs().register(Location.LOCAL, local).register(ContentFileSystem.SCHEME, ContentFileSystem(context))
-        .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.SAF, SafFileSystem(context))
+        .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.GDRIVE, drive).register(Location.SAF, SafFileSystem(context))
     val links = Links(context, scope, local, volumes)
     val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "unpacked")).also { vfs.register(Location.ARCHIVE, it) }

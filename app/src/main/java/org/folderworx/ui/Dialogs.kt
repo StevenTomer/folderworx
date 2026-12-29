@@ -104,7 +104,8 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
         is Dialog.ForgetDevice -> Ask(
             "Forget “${model.graph.links.nameOf(d.id)}”?", "It can no longer open the files on this device. To connect again, both devices have to confirm a new code.", "Forget", close,
         ) { model.forgetDevice(d.id) }
-        is Dialog.EditServer -> ServerDialog(model, d.server, close)
+        is Dialog.EditServer -> if (d.server?.scheme == Location.GDRIVE) GoogleDialog(model, d.server, null, close) else ServerDialog(model, d.server, close)
+        is Dialog.GoogleDrive -> GoogleDialog(model, d.server, d.note, close)
         is Dialog.Connection -> ConnectionDialog(model, d.question, d.retry, close)
         Dialog.EmptyTrash -> {
             val chosen = model.pane.trashed.filter { it.entry.location in model.pane.selection }.ifEmpty { model.pane.trashed }

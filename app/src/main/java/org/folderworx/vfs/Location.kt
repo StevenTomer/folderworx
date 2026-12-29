@@ -14,7 +14,7 @@ data class Location(val scheme: String, val authority: String, val path: String)
     val isRoot get() = path == "/"
     val name get() = path.substringAfterLast('/')
     val isLocal get() = scheme == LOCAL
-    val isNetwork get() = scheme == SMB || scheme == SFTP || scheme == FTP || scheme == DAV
+    val isNetwork get() = scheme == SMB || scheme == SFTP || scheme == FTP || scheme == DAV || scheme == GDRIVE
 
     val parent: Location?
         get() = if (isRoot) null else copy(path = path.substringBeforeLast('/').ifEmpty { "/" })
@@ -41,6 +41,7 @@ data class Location(val scheme: String, val authority: String, val path: String)
         const val SFTP = "sftp"
         const val FTP = "ftp"
         const val DAV = "dav"
+        const val GDRIVE = "gdrive"
         const val SAF = "saf"
         /** Another device running FolderWorX. */
         const val PEER = "peer"

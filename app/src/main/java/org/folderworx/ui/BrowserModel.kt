@@ -12,10 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.folderworx.FolderWorX
 import org.folderworx.archive.ArchiveFileSystem
@@ -26,6 +28,8 @@ import org.folderworx.data.Volumes
 import org.folderworx.integration.AppChoice
 import org.folderworx.integration.Mime
 import org.folderworx.net.ConnectionQuestion
+import org.folderworx.net.GoogleKey
+import org.folderworx.net.GoogleSignIn
 import org.folderworx.net.Secrets
 import org.folderworx.net.Server
 import org.folderworx.ops.Moved
@@ -67,6 +71,7 @@ sealed interface Dialog {
     data object ConnectDevice : Dialog
     data class ForgetDevice(val id: String) : Dialog
     data class EditServer(val server: Server?) : Dialog
+    data class GoogleDrive(val server: Server?, val note: String? = null) : Dialog
     data class Connection(val question: ConnectionQuestion, val retry: () -> Unit) : Dialog
 }
 
@@ -420,7 +425,39 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
         }
     }
 
-    private fun disconnect(id: String) = graph.scope.launch(Dispatchers.IO) { graph.sftp.forget(id); graph.smb.forget(id); graph.ftp.forget(id); graph.dav.forget(id) }
+    /** The sign-in the browser is busy with. */
+    var signIn by mutableStateOf<GoogleSignIn?>(null)
+        private set
+    private var signingIn: Job? = null
+
+    /** [here] waits until the app is on screen again, as Android cuts off the network of apps that aren't. */
+    fun signInToGoogle(existing: Server?, key: GoogleKey, browse: (String) -> Unit, here: suspend () -> Unit, failed: (String) -> Unit) {
+        stopSignIn()
+        signingIn = viewModelScope.launch {
+            var s: GoogleSignIn? = null
+            try {
+                s = withContext(Dispatchers.IO) { GoogleSignIn(key, graph.drive.http) }
+                signIn = s
+                browse(s.url)
+                val code = runInterruptible(Dispatchers.IO) { s.await() }
+                here()
+                val (tokens, who) = withContext(Dispatchers.IO) { s.exchange(code).let { it to graph.drive.owner(it.access) } }
+                val old = existing ?: graph.servers.servers.value.find { it.scheme == Location.GDRIVE && it.user == who }
+                val server = (old ?: Server(java.util.UUID.randomUUID().toString(), Location.GDRIVE, "", "www.googleapis.com", 443)).copy(label = who, user = who)
+                dialog = null
+                saveServer(server, Secrets(tokens.refresh!!, key.save()))
+            } catch (e: IOException) {
+                failed(e.message ?: "The sign-in did not work.")
+            } finally {
+                s?.close()
+                if (signIn === s) signIn = null
+            }
+        }
+    }
+
+    fun stopSignIn() { signingIn?.cancel(); signIn?.close(); signIn = null }
+
+    private fun disconnect(id: String) = graph.scope.launch(Dispatchers.IO) { graph.sftp.forget(id); graph.smb.forget(id); graph.ftp.forget(id); graph.dav.forget(id); graph.drive.forget(id) }
 
     fun removeServer(server: Server) {
         panes().filter { it.folder?.authority == server.id }.forEach { it.go(Place.Home) }
@@ -447,7 +484,7 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
         viewModelScope.launch {
             try {
                 say("Connecting to ${s.name}…")
-                val home = withContext(Dispatchers.IO) { when (s.scheme) { Location.FTP -> graph.ftp.home(s.id); Location.DAV -> graph.dav.home(s.id); else -> graph.sftp.home(s.id) } }
+                val home = withContext(Dispatchers.IO) { when (s.scheme) { Location.FTP -> graph.ftp.home(s.id); Location.DAV -> graph.dav.home(s.id); Location.GDRIVE -> graph.drive.home(s.id); else -> graph.sftp.home(s.id) } }
                 graph.servers.find(s.id)?.let { graph.servers.save(it.copy(start = home.path), null) }
                 at.go(Place.Folder(home))
             } catch (q: ConnectionQuestion) {

@@ -6,7 +6,7 @@ import java.io.IOException
 /** A saved server. Secrets are kept apart from this, encrypted. */
 data class Server(
     val id: String,
-    /** [Location.SMB], [Location.SFTP], [Location.FTP] or [Location.DAV]. */
+    /** [Location.SMB], [Location.SFTP], [Location.FTP], [Location.DAV] or [Location.GDRIVE]. */
     val scheme: String,
     val label: String,
     val host: String,
@@ -24,7 +24,7 @@ data class Server(
 ) {
     val name get() = label.ifBlank { host }
     val isGuest get() = scheme != Location.SFTP && user.isBlank()
-    val kind get() = when (scheme) { Location.SMB -> "Windows share"; Location.SFTP -> "SFTP"; Location.FTP -> "FTP"; else -> "WebDAV" }
+    val kind get() = when (scheme) { Location.SMB -> "Windows share"; Location.SFTP -> "SFTP"; Location.FTP -> "FTP"; Location.GDRIVE -> "Google Drive"; else -> "WebDAV" }
     /** On the same network, as far as the address tells. */
     val seemsLocal get() = '.' !in host || Regex("""(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\..*[\d.]+""").matches(host) || Regex("""(?i).*\.(local|lan|home|internal|localdomain|home\.arpa|box)""").matches(host)
     fun at(path: String) = Location(scheme, id, Location.normalize(path))

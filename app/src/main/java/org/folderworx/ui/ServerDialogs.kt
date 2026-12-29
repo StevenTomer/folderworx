@@ -49,6 +49,7 @@ import org.folderworx.net.HostKeyUnknown
 import org.folderworx.net.PasswordNeeded
 import org.folderworx.net.Secrets
 import org.folderworx.net.Server
+import org.folderworx.net.SignInNeeded
 import org.folderworx.net.discover
 import org.folderworx.vfs.Location
 import java.util.UUID
@@ -148,6 +149,7 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                     FilterChip(sftp, { scheme(Location.SFTP) }, { Text("SFTP") })
                     FilterChip(server.scheme == Location.FTP, { scheme(Location.FTP) }, { Text("FTP") })
                     FilterChip(server.scheme == Location.DAV, { scheme(Location.DAV) }, { Text("WebDAV") })
+                    if (existing == null) FilterChip(false, { model.dialog = Dialog.GoogleDrive(null) }, { Text("Google Drive") })
                 }
                 if (!allowed) {
                     Text("Android asks before an app may reach devices on your own network. Without it, servers at home can’t be found or opened.", style = MaterialTheme.typography.bodySmall)
@@ -245,6 +247,7 @@ fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Un
                 dismissButton = { TextButton(close) { Text("Cancel") } },
             )
         }
+        is SignInNeeded -> GoogleDialog(model, q.server, q.message, close)
         is HostKeyUnknown -> Ask(
             "Is this your server?", if (q.server.scheme == Location.SFTP) "You are connecting to ${q.server.name} for the first time. Its fingerprint is:" else "No authority that Android knows vouches for the certificate of ${q.server.name}. That is usual for a server at home, but not for one on the internet. Its SHA-256 fingerprint is:", "Trust and connect", close,
             content = { Text(q.fingerprint, Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.Monospace); Text(if (q.server.scheme == Location.SFTP) "On the server, “ssh-keygen -lf” with its public key file shows the same text." else "The server’s settings, or a browser on a computer you trust, show the same text.", style = MaterialTheme.typography.bodySmall) },
@@ -272,7 +275,7 @@ fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Un
 }
 
 /** Keys are small. Whatever else was picked by mistake may not be. */
-private fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
+internal fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
     val buffer = ByteArray(limit)
     var n = 0
     while (n < limit) {
