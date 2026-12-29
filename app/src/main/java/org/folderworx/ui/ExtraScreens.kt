@@ -168,6 +168,7 @@ fun CompareOptionsDialog(model: BrowserModel, close: () -> Unit) {
                 Checkbox(content, { content = it })
                 Text("Also read and compare the contents. This takes much longer.")
             }
+            Text("Files are compared by size and date, or only by size where the dates aren’t reliable, as on most FTP and WebDAV servers.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
             Text("Nothing is changed yet.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
         },
     ) {

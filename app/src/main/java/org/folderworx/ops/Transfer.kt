@@ -203,7 +203,7 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
             if (!onServer) {
                 copied = 0
                 vfs[from].input(from).use { input ->
-                    fs.output(part).use { output ->
+                    fs.output(part, source.size).use { output ->
                         val buffer = ByteArray(BUFFER)
                         while (true) {
                             control.checkpoint()

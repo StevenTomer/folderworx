@@ -186,7 +186,7 @@ Each step ends in an installable, tested app and a local commit.
 
 ## Not in the first release
 
-Cloud drives, FTP/WebDAV, creating RAR or password-protected archives, two-way sync, root access.
+Cloud drives, FTP/WebDAV (both added in 0.3.0), creating RAR or password-protected archives, two-way sync, root access.
 
 ## Two devices (0.2.0)
 
@@ -198,3 +198,16 @@ Cloud drives, FTP/WebDAV, creating RAR or password-protected archives, two-way s
 - An unknown device is refused unless "Connect a device" is open on both. The code is made from both keys and two random numbers,
   one of them committed to beforehand.
 - Only storage volumes are reachable. Deleting on the other device is permanent, as on a server.
+
+## FTP and WebDAV (0.3.0)
+
+- `net/FtpFileSystem`: Apache Commons Net. A connection does one thing at a time, so up to four are lent out per server, fewer if the
+  server refuses more. Data connections resume the TLS session of the main one, which strict servers demand.
+- `net/DavFileSystem`: OkHttp, with its own Basic and Digest login and a streaming reader for folder lists. Redirects are not followed.
+- `net/Certificates`: a certificate Android accepts is fine; any other is confirmed once by its fingerprint, like an SSH host key.
+  Encryption is on by default, and the app never falls back to an open connection by itself.
+- Both only take whole files, so a file opened for writing is edited in a local copy and sent on closing. If that fails, the copy is
+  put into Download.
+- Deleting: WebDAV servers delete full folders without asking, so the app looks first. FTP servers pass off links as folders when asked
+  directly, so the parent's listing decides.
+- Dates: most WebDAV servers can't keep a file's date, and old FTP servers list it only roughly. Comparing then goes by size.

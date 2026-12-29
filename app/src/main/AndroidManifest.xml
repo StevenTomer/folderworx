@@ -44,6 +44,7 @@
     <application
         android:name=".FolderWorX"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network"
         tools:ignore="DataExtractionRules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

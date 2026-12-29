@@ -88,6 +88,8 @@ private val libraries = listOf(
     Library("smbj", "Windows and Samba shares", "Apache-2.0", "https://github.com/hierynomus/smbj"),
     Library("smbj-rpc", "Lists the shares of a server, © Rapid7", "BSD-3-Clause", "https://github.com/rapid7/smbj-rpc"),
     Library("sshj", "SFTP", "Apache-2.0", "https://github.com/hierynomus/sshj"),
+    Library("Apache Commons Net", "FTP, © The Apache Software Foundation", "Apache-2.0", "https://commons.apache.org/proper/commons-net/"),
+    Library("OkHttp and Okio", "WebDAV, © Square", "Apache-2.0", "https://square.github.io/okhttp/"),
     Library("Bouncy Castle", "Encryption", "MIT", "https://www.bouncycastle.org"),
     Library("libarchive for Android", "Reads archives", "Apache-2.0, libarchive: BSD", "https://github.com/zhanghai/libarchive-android"),
     Library("sora-editor", "Text editor, © Rosemoe", "LGPL-2.1", "https://github.com/Rosemoe/sora-editor"),

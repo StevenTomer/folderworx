@@ -48,6 +48,8 @@ interface FileSystem {
     fun input(location: Location): InputStream = HandleInput(open(location))
     /** Creates the file, or empties it if it exists. */
     fun output(location: Location): OutputStream
+    /** The same when the [size] is known beforehand, which some servers need. Negative when it isn't. */
+    fun output(location: Location, size: Long): OutputStream = output(location)
 
     fun mkdir(location: Location)
     /** Renames or moves within this file system. Fails rather than replace something. */
@@ -55,6 +57,8 @@ interface FileSystem {
     /** Deletes one file, link or empty folder. Links are never followed. */
     fun delete(location: Location, isDir: Boolean)
     fun setModified(location: Location, time: Long)
+    /** False where a copied file can't keep its date, or where listings only show it roughly. */
+    fun keepsTimes(location: Location): Boolean = true
 
     /** Gives [to] the same access rights as [from], where there are any. */
     fun copyRights(from: Location, to: Location) {}

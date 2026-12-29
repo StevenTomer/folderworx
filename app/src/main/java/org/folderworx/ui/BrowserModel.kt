@@ -413,11 +413,14 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
 
     fun saveServer(server: Server, secrets: Secrets) {
         graph.servers.save(server, secrets)
-        disconnect(server.id)
-        openServer(server)
+        val old = disconnect(server.id)
+        viewModelScope.launch {
+            old.join()
+            openServer(server)
+        }
     }
 
-    private fun disconnect(id: String) = graph.scope.launch(Dispatchers.IO) { graph.sftp.forget(id); graph.smb.forget(id) }
+    private fun disconnect(id: String) = graph.scope.launch(Dispatchers.IO) { graph.sftp.forget(id); graph.smb.forget(id); graph.ftp.forget(id); graph.dav.forget(id) }
 
     fun removeServer(server: Server) {
         panes().filter { it.folder?.authority == server.id }.forEach { it.go(Place.Home) }
@@ -433,7 +436,10 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
     fun openServer(server: Server) {
         val s = graph.servers.find(server.id) ?: return
         if (s.scheme == Location.SMB || s.start.isNotBlank()) {
-            pane.go(Place.Folder(s.at(s.start)))
+            val to = Place.Folder(s.at(s.start))
+            // Already there, perhaps with an error from before the server was edited.
+            if (pane.place == to) pane.refresh()
+            pane.go(to)
             return
         }
         // Only the server knows where its home folder is. Once it has said so, that is remembered.
@@ -441,7 +447,7 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
         viewModelScope.launch {
             try {
                 say("Connecting to ${s.name}…")
-                val home = withContext(Dispatchers.IO) { graph.sftp.home(s.id) }
+                val home = withContext(Dispatchers.IO) { when (s.scheme) { Location.FTP -> graph.ftp.home(s.id); Location.DAV -> graph.dav.home(s.id); else -> graph.sftp.home(s.id) } }
                 graph.servers.find(s.id)?.let { graph.servers.save(it.copy(start = home.path), null) }
                 at.go(Place.Folder(home))
             } catch (q: ConnectionQuestion) {

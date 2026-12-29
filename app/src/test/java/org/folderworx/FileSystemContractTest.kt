@@ -1,5 +1,7 @@
 package org.folderworx
 
+import org.folderworx.net.DavFileSystem
+import org.folderworx.net.FtpFileSystem
 import org.folderworx.net.HostKeyChanged
 import org.folderworx.net.HostKeyUnknown
 import org.folderworx.net.PasswordNeeded
@@ -40,14 +42,18 @@ object TestServers : ServerDirectory {
     val smb = add(Server("smb", Location.SMB, "", "127.0.0.1", 4445, "tester"))
     val guest = add(Server("guest", Location.SMB, "", "127.0.0.1", 4445))
     val sftp = add(Server("sftp", Location.SFTP, "", "127.0.0.1", 2222, "tester"))
+    val ftp = add(Server("ftp", Location.FTP, "", "127.0.0.1", 2122, "tester", encrypted = false))
+    val ftps = add(Server("ftps", Location.FTP, "", "127.0.0.1", 2121, "tester"))
+    val dav = add(Server("dav", Location.DAV, "", "127.0.0.1", 8080, "tester", encrypted = false))
+    val davs = add(Server("davs", Location.DAV, "", "127.0.0.1", 8443, "tester"))
     fun add(s: Server, password: String? = "secret") = s.also { list[s.id] = s; passwords[s.id] = password }
     override fun find(id: String) = list[id]
     override fun secrets(server: Server) = passwords[server.id]?.let { Secrets(it) }
 
-    /** Accepts whatever host key the server shows first. */
-    fun trust(fs: SftpFileSystem) {
-        if (list["sftp"]!!.hostKey != null) return
-        try { fs.home("sftp") } catch (e: HostKeyUnknown) { list["sftp"] = list["sftp"]!!.copy(hostKey = e.fingerprint) }
+    /** Accepts whatever host key or certificate the server shows first. */
+    fun trust(id: String, home: (String) -> Location) {
+        if (list[id]!!.hostKey != null) return
+        try { home(id) } catch (e: HostKeyUnknown) { list[id] = list[id]!!.copy(hostKey = e.fingerprint) }
     }
 }
 
@@ -55,22 +61,27 @@ object TestServers : ServerDirectory {
 @RunWith(Parameterized::class)
 class FileSystemContractTest(private val kind: String) {
     companion object {
-        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "smb", "smb guest", "device")
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun kinds() = listOf("local", "sftp", "smb", "smb guest", "device", "ftp", "ftps", "dav", "davs")
     }
 
     private val sftp = SftpFileSystem(TestServers)
     private val smb = SmbFileSystem(TestServers, timeout = 5)
     private val local = LocalFileSystem()
-    private val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
+    private val temp = { java.io.File.createTempFile("fwx", null) }
+    private val ftp = FtpFileSystem(TestServers, temp)
+    private val dav = DavFileSystem(TestServers, temp)
+    private val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav)
     private val device by lazy { Pair2(Files.createTempDirectory("fwx").toString()).also { vfs.register(Location.PEER, it.fs) } }
 
     private fun test(block: (FileSystem, Location) -> Unit) {
         if (kind != "local" && kind != "device") assumeTrue("needs the test server", TestServers.available)
-        if (kind == "sftp") TestServers.trust(sftp)
+        when (kind) { "sftp" -> TestServers.trust(kind, sftp::home); "ftps" -> TestServers.trust(kind, ftp::home); "davs" -> TestServers.trust(kind, dav::home) }
         val parent = when (kind) {
             "local" -> Location.local(Files.createTempDirectory("fwx").toString())
             "sftp" -> sftp.home("sftp").child("files")
             "smb" -> TestServers.smb.at("/media")
+            "ftp", "ftps" -> ftp.home(kind).child("files")
+            "dav", "davs" -> dav.home(kind)
             "device" -> device.at("/Internal storage")
             else -> TestServers.guest.at("/public")
         }
@@ -85,6 +96,9 @@ class FileSystemContractTest(private val kind: String) {
         }
     }
 
+    /** Every test has its own connections, and servers only allow so many. */
+    @org.junit.After fun hangUp() = TestServers.list.keys.toList().forEach { ftp.forget(it); dav.forget(it) }
+
     private fun FileSystem.put(l: Location, bytes: ByteArray) = output(l).use { it.write(bytes) }
 
     @Test fun basics() = test { fs, dir ->
@@ -95,11 +109,14 @@ class FileSystemContractTest(private val kind: String) {
         fs.put(f, "hi".toByteArray())
         assertEquals("hi", fs.input(f).use { it.readBytes() }.decodeToString())
         fs.setModified(f, 1_600_000_000_000)
-        assertEquals(1_600_000_000_000, fs.stat(f)!!.modified)
+        val times = fs.keepsTimes(dir)
+        assertEquals(kind !in listOf("ftps", "dav", "davs"), times)
+        if (times || kind == "ftps") assertEquals(1_600_000_000_000, fs.stat(f)!!.modified)
+        else assertTrue(kotlin.math.abs(System.currentTimeMillis() - fs.stat(f)!!.modified) < 60_000)
         fs.mkdir(dir.child("sub"))
         assertTrue(fs.stat(dir.child("sub"))!!.isDir)
         assertEquals(listOf("sub", f.name), fs.listAll(dir).sortedBy { !it.isDir }.map { it.name })
-        assertEquals(1_600_000_000_000, fs.listAll(dir).first { !it.isDir }.modified)
+        if (times) assertEquals(1_600_000_000_000, fs.listAll(dir).first { !it.isDir }.modified)
     }
 
     @Test fun refusals() = test { fs, dir ->
@@ -145,7 +162,7 @@ class FileSystemContractTest(private val kind: String) {
         local.setModified(here.child("tree").child("big.bin"), 1_500_000_000_000)
         val t = { Transfer(vfs, object : Control {}) }
         assertEquals(emptyList<Any>(), t().copy(listOf(here.child("tree")), dir).failures)
-        assertEquals(1_500_000_000_000, fs.stat(dir.child("tree").child("big.bin"))!!.modified)
+        if (fs.keepsTimes(dir)) assertEquals(1_500_000_000_000, fs.stat(dir.child("tree").child("big.bin"))!!.modified)
         // A copy within the same place, which SMB can do on the server.
         fs.mkdir(dir.child("again"))
         assertEquals(emptyList<Any>(), t().copy(listOf(dir.child("tree")), dir.child("again")).failures)
@@ -161,7 +178,7 @@ class FileSystemContractTest(private val kind: String) {
         assumeTrue(kind != "local")
         val here = Location.local(Files.createTempDirectory("fwx").toString())
         val data = Random(3).nextBytes(8_000_000)
-        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority); if (kind == "device") device.raw.last().close() }
+        val drop = { sftp.forget(dir.authority); smb.forget(dir.authority); ftp.forget(dir.authority); dav.forget(dir.authority); if (kind == "device") device.raw.last().close() }
         fun cut(after: Long) = object : Control {
             var cut = false
             override fun progress(p: org.folderworx.ops.Progress) { if (!cut && p.bytes > after) { cut = true; drop() } }
@@ -216,10 +233,65 @@ class FileSystemContractTest(private val kind: String) {
                 assertTrue(runCatching { sftp.home(TestServers.add(TestServers.sftp.copy(id = "new")).id) }.exceptionOrNull() is HostKeyUnknown)
                 val changed = TestServers.add(TestServers.sftp.copy(id = "changed", hostKey = "SHA256:other"))
                 assertTrue(runCatching { sftp.home(changed.id) }.exceptionOrNull() is HostKeyChanged)
-                TestServers.trust(sftp)
+                TestServers.trust("sftp", sftp::home)
                 val bad = TestServers.add(TestServers.find("sftp")!!.copy(id = "bad"), "wrong")
                 assertTrue(runCatching { sftp.home(bad.id) }.exceptionOrNull().let { it is PasswordNeeded && it.wrong })
             }
+            "ftps", "davs" -> {
+                val home = { id: String -> if (kind == "ftps") ftp.home(id) else dav.home(id) }
+                val s = TestServers.find(kind)!!.copy(hostKey = null)
+                // Whatever is behind an unknown certificate must not get to see the password.
+                assertTrue(runCatching { home(TestServers.add(s.copy(id = "new$kind")).id) }.exceptionOrNull() is HostKeyUnknown)
+                assertTrue(runCatching { home(TestServers.add(s.copy(id = "changed$kind", hostKey = "AB:CD")).id) }.exceptionOrNull() is HostKeyChanged)
+                TestServers.trust(kind, home)
+                wrongPassword(home)
+            }
+            "ftp", "dav" -> {
+                val home = { id: String -> if (kind == "ftp") ftp.home(id) else dav.home(id) }
+                wrongPassword(home)
+                val off = TestServers.add(TestServers.find(kind)!!.copy(id = "off$kind", port = 4999))
+                assertTrue(runCatching { home(off.id) }.exceptionOrNull()!!.message!!.contains("turned off"))
+                // Never quietly without encryption when it was asked for.
+                val tls = TestServers.add(TestServers.find(kind)!!.copy(id = "tls$kind", encrypted = true))
+                assertTrue(runCatching { home(tls.id) }.exceptionOrNull()!!.message!!.contains("ncrypt"))
+            }
         }
+    }
+
+    private fun wrongPassword(home: (String) -> Location) {
+        val bad = TestServers.add(TestServers.find(kind)!!.copy(id = "bad$kind"), "wrong")
+        assertTrue(runCatching { home(bad.id) }.exceptionOrNull().let { it is PasswordNeeded && it.wrong })
+        val none = TestServers.add(TestServers.find(kind)!!.copy(id = "none$kind"), null)
+        assertTrue(runCatching { home(none.id) }.exceptionOrNull().let { it is PasswordNeeded && !it.wrong })
+    }
+
+    /** Text editors, zip readers and players jump about; other apps save piece by piece. */
+    @Test fun jumpingAboutAndEditing() = test { fs, dir ->
+        val f = dir.child("v.bin")
+        val data = Random(4).nextBytes(3_000_000)
+        fs.put(f, data)
+        fs.open(f).use { h ->
+            for (at in listOf(2_900_000L, 0L, 1_500_000L, 1_600_000L, 10L, 2_999_990L)) {
+                val b = ByteArray(minOf(5000, (3_000_000 - at).toInt()))
+                var n = 0
+                while (n < b.size) n += h.read(at + n, b, n, b.size - n).also { assertTrue(it > 0) }
+                assertArrayEquals(data.copyOfRange(at.toInt(), at.toInt() + b.size), b)
+            }
+        }
+        fs.open(f, write = true).use { h -> h.truncate(0); h.write(0, "new".toByteArray(), 0, 3); h.sync(); h.write(3, "er".toByteArray(), 0, 2) }
+        assertEquals("newer", fs.input(f).use { it.readBytes() }.decodeToString())
+        // Opened for writing, but nothing written.
+        fs.open(f, write = true).close()
+        assertEquals(listOf("v.bin"), fs.listAll(dir).map { it.name })
+    }
+
+    /** Thumbnails, a search and a copy can all want something at once, more than some servers allow. */
+    @Test fun manyAtOnce() = test { fs, dir ->
+        repeat(12) { fs.put(dir.child("f$it"), ByteArray(200_000) { i -> (i * (it + 1)).toByte() }) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(12)
+        try {
+            val all = (0 until 12).map { n -> pool.submit<Boolean> { fs.input(dir.child("f$n")).use { it.readBytes() }.contentEquals(ByteArray(200_000) { i -> (i * (n + 1)).toByte() }) && fs.stat(dir.child("f$n")) != null } }
+            assertTrue(all.all { it.get(60, java.util.concurrent.TimeUnit.SECONDS) })
+        } finally { pool.shutdownNow() }
     }
 }

@@ -152,7 +152,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, d
         servers.forEach { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    line(Icons.Default.Dns, s.name, null, if (s.scheme == Location.SMB) "Windows share" else "SFTP", current = model.pane.folder?.authority == s.id) { close(); model.openServer(s) }
+                    line(Icons.Default.Dns, s.name, null, s.kind, current = model.pane.folder?.authority == s.id) { close(); model.openServer(s) }
                 }
                 IconButton({ close(); model.dialog = Dialog.EditServer(s) }) { Icon(Icons.Default.Edit, "Edit ${s.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }

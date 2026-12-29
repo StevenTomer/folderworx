@@ -6,7 +6,7 @@ import java.net.URLEncoder
 /**
  * Where a file or folder is, in any file system.
  *
- * [authority] is empty for local files, the saved server's id for smb and sftp, and the
+ * [authority] is empty for local files, the saved server's id for smb, sftp, ftp and dav, and the
  * archive file's own location (as a string) for paths inside an archive.
  * [path] is absolute, uses "/", and never ends in "/" except for the root itself.
  */
@@ -14,7 +14,7 @@ data class Location(val scheme: String, val authority: String, val path: String)
     val isRoot get() = path == "/"
     val name get() = path.substringAfterLast('/')
     val isLocal get() = scheme == LOCAL
-    val isNetwork get() = scheme == SMB || scheme == SFTP
+    val isNetwork get() = scheme == SMB || scheme == SFTP || scheme == FTP || scheme == DAV
 
     val parent: Location?
         get() = if (isRoot) null else copy(path = path.substringBeforeLast('/').ifEmpty { "/" })
@@ -39,6 +39,8 @@ data class Location(val scheme: String, val authority: String, val path: String)
         const val LOCAL = "file"
         const val SMB = "smb"
         const val SFTP = "sftp"
+        const val FTP = "ftp"
+        const val DAV = "dav"
         const val SAF = "saf"
         /** Another device running FolderWorX. */
         const val PEER = "peer"

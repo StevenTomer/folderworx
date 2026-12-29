@@ -197,6 +197,8 @@ class TextModel(app: android.app.Application) : AndroidViewModel(app) {
         val fs = graph.vfs[location]
         // A link has to stay a link, so the file behind it is written directly.
         if (there?.isLink == true) return fs.output(location).use { it.write(bytes) }
+        // Such servers only take a file over once it is complete, and may keep its old versions and who it is shared with.
+        if (location.scheme == Location.DAV) return fs.output(location, bytes.size.toLong()).use { it.write(bytes) }
         // The old text stays until the new one is complete, even if the connection drops.
         val part = location.parent!!.child(Transfer.partName(location.name))
         val aside = location.parent!!.child(".${location.name}.fwxold")

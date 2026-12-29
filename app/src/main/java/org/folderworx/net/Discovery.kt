@@ -22,7 +22,7 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.util.UUID
 
-data class Found(val scheme: String, val name: String, val host: String, val port: Int)
+data class Found(val scheme: String, val name: String, val host: String, val port: Int, val encrypted: Boolean = true)
 
 /** Servers on the local network, for as long as somebody is looking. A null says that every address has been tried. */
 @SuppressLint("MissingPermission")
@@ -31,6 +31,7 @@ fun discover(context: Context): Flow<Found?> = callbackFlow {
     val nsd = context.getSystemService(NsdManager::class.java)
     val listeners = ArrayList<NsdManager.DiscoveryListener>()
     val waiting = ArrayDeque<Pair<NsdServiceInfo, String>>()
+    val plain = "_webdav._tcp"
     var busy = false
 
     // Older versions of Android can only look up one name at a time.
@@ -47,13 +48,13 @@ fun discover(context: Context): Flow<Found?> = callbackFlow {
             override fun onResolveFailed(i: NsdServiceInfo, code: Int) = done()
             override fun onServiceResolved(i: NsdServiceInfo) {
                 val address = if (android.os.Build.VERSION.SDK_INT >= 34) i.hostAddresses.firstOrNull { it is Inet4Address } ?: i.host else i.host
-                address?.hostAddress?.let { trySend(Found(scheme, i.serviceName, it, i.port)) }
+                address?.hostAddress?.let { trySend(Found(scheme, i.serviceName, it, i.port, plain !in i.serviceType)) }
                 done()
             }
         })
     }
 
-    for ((type, scheme) in listOf("_smb._tcp" to Location.SMB, "_sftp-ssh._tcp" to Location.SFTP, "_ssh._tcp" to Location.SFTP)) {
+    for ((type, scheme) in listOf("_smb._tcp" to Location.SMB, "_sftp-ssh._tcp" to Location.SFTP, "_ssh._tcp" to Location.SFTP, "_ftp._tcp" to Location.FTP, plain to Location.DAV, "_webdavs._tcp" to Location.DAV)) {
         val l = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(i: NsdServiceInfo) {
                 synchronized(waiting) { waiting += i to scheme }
@@ -106,8 +107,8 @@ private suspend fun knock(found: (Found) -> Unit) {
         .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }
     val doors = own.map { it.address }.distinctBy { it.take(3) }.flatMap { a ->
         (1..254).map { n -> InetAddress.getByAddress(byteArrayOf(a[0], a[1], a[2], n.toByte())) }
-    }.filter { it !in own }.flatMap { a -> listOf(a to Location.SMB, a to Location.SFTP) }
-    val few = Dispatchers.IO.limitedParallelism(48)
+    }.filter { it !in own }.flatMap { a -> listOf(a to Location.SMB, a to Location.SFTP, a to Location.FTP) }
+    val few = Dispatchers.IO.limitedParallelism(64)
     coroutineScope {
         for ((address, scheme) in doors) launch(few) {
             val port = Server.defaultPort(scheme)

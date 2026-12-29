@@ -39,6 +39,7 @@ class TransferTest {
         override fun list(dir: Location, onBatch: (List<Entry>) -> Unit) =
             fs.list(l(dir)) { b -> onBatch(b.map { it.copy(location = it.location.copy(scheme = "other")) }) }
         override fun stat(location: Location) = fs.stat(l(location))?.copy(location = location)
+        override fun output(location: Location, size: Long) = output(location)
         override fun output(location: Location): OutputStream {
             val out = fs.output(l(location))
             var n = 0L

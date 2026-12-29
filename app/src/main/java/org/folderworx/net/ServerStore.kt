@@ -69,7 +69,7 @@ class ServerStore(private val context: Context) : ServerDirectory {
             a.getJSONObject(i).run {
                 Server(
                     getString("id"), getString("scheme"), getString("label"), getString("host"), getInt("port"), getString("user"),
-                    getString("domain"), getString("start"), getBoolean("useKey"), getBoolean("askPassword"), optString("hostKey").ifEmpty { null },
+                    getString("domain"), getString("start"), getBoolean("useKey"), getBoolean("askPassword"), optString("hostKey").ifEmpty { null }, optBoolean("encrypted", true),
                 )
             }
         }
@@ -79,7 +79,7 @@ class ServerStore(private val context: Context) : ServerDirectory {
         val a = JSONArray(_servers.value.map { s ->
             JSONObject().put("id", s.id).put("scheme", s.scheme).put("label", s.label).put("host", s.host).put("port", s.port)
                 .put("user", s.user).put("domain", s.domain).put("start", s.start).put("useKey", s.useKey)
-                .put("askPassword", s.askPassword).put("hostKey", s.hostKey.orEmpty())
+                .put("askPassword", s.askPassword).put("hostKey", s.hostKey.orEmpty()).put("encrypted", s.encrypted)
         })
         replace(listFile, a.toString())
         context.contentResolver.notifyChange(DocumentsContract.buildRootsUri("${BuildConfig.APPLICATION_ID}.documents"), null)

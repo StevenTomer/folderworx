@@ -6,8 +6,10 @@ import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.ProxyFileDescriptorCallback
 import android.os.storage.StorageManager
@@ -15,10 +17,13 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Base64
+import android.widget.Toast
 import org.folderworx.BuildConfig
 import org.folderworx.FolderWorX
 import org.folderworx.vfs.FileHandle
+import org.folderworx.ops.Transfer
 import org.folderworx.vfs.Location
+import org.folderworx.vfs.NotSaved
 import org.folderworx.vfs.Vfs
 import java.io.File
 import java.io.FileNotFoundException
@@ -72,7 +77,7 @@ class FileProvider : ContentProvider() {
                 val handle = vfs[l].open(l, write)
                 if (write && ('t' in mode || mode == "w")) handle.truncate(0)
                 return context.getSystemService(StorageManager::class.java)
-                    .openProxyFileDescriptor(ParcelFileDescriptor.parseMode(mode), Proxy(handle, thread), Handler(thread.looper))
+                    .openProxyFileDescriptor(ParcelFileDescriptor.parseMode(mode), Proxy(context.applicationContext, l.name, handle, thread), Handler(thread.looper))
             } catch (e: IOException) {
                 thread.quitSafely()
                 throw e as? FileNotFoundException ?: FileNotFoundException(e.message)
@@ -80,7 +85,7 @@ class FileProvider : ContentProvider() {
         }
     }
 
-    private class Proxy(private val handle: FileHandle, private val thread: HandlerThread) : ProxyFileDescriptorCallback() {
+    private class Proxy(private val context: Context, private val name: String, private val handle: FileHandle, private val thread: HandlerThread) : ProxyFileDescriptorCallback() {
         override fun onGetSize() = guard("size") { handle.size() }
 
         override fun onRead(offset: Long, size: Int, data: ByteArray): Int = guard("read") {
@@ -101,8 +106,26 @@ class FileProvider : ContentProvider() {
         override fun onFsync() = guard("fsync") { handle.sync() }
 
         override fun onRelease() {
-            runCatching { handle.close() }
+            try {
+                handle.close()
+            } catch (e: NotSaved) {
+                rescue(e)
+            } catch (_: IOException) {
+            }
             thread.quitSafely()
+        }
+
+        /** The other app believes that all is well, so what it wrote must not simply vanish. */
+        private fun rescue(e: NotSaved) {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val kept = runCatching {
+                val f = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) name else Transfer.numbered(name, it, false)) }.first { !it.exists() }
+                e.copy.copyTo(f)
+                e.copy.delete()
+                f.name
+            }.getOrNull()
+            val text = "“$name” could not be saved on the server. " + if (kept != null) "Your version is in Download as “$kept”." else e.message.orEmpty()
+            Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
         }
 
         private inline fun <T> guard(what: String, block: () -> T): T = try {

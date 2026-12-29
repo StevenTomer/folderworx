@@ -416,7 +416,7 @@ private fun PaneView(
                             val context = LocalContext.current
                             val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { pane.refresh() }
                             // Android gives no clear error for this; connections just never answer.
-                            if (folder?.isNetwork == true && !context.canUseLocalNetwork())
+                            if (folder?.isNetwork == true && model.graph.servers.find(folder.authority)?.seemsLocal != false && !context.canUseLocalNetwork())
                                 Notice("Android has not allowed FolderWorX to reach devices on your own network.", Modifier.weight(1f), "Allow") { ask.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK) }
                             else Notice(pane.error!!, Modifier.weight(1f)) { pane.refresh() }
                         }

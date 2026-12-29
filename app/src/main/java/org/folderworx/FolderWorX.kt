@@ -15,6 +15,8 @@ import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.Packing
 import org.folderworx.link.Links
 import org.folderworx.link.PeerFileSystem
+import org.folderworx.net.DavFileSystem
+import org.folderworx.net.FtpFileSystem
 import org.folderworx.net.ServerStore
 import org.folderworx.net.SftpFileSystem
 import org.folderworx.net.SmbFileSystem
@@ -44,8 +46,12 @@ class AppGraph(val context: Context) {
     val servers = ServerStore(context)
     val sftp = SftpFileSystem(servers)
     val smb = SmbFileSystem(servers)
+    private val edits = File(context.cacheDir, "edits")
+    private val temp = { File.createTempFile("edit", null, edits.apply { mkdirs() }) }
+    val ftp = FtpFileSystem(servers, temp)
+    val dav = DavFileSystem(servers, temp)
     val vfs = Vfs().register(Location.LOCAL, local).register(ContentFileSystem.SCHEME, ContentFileSystem(context))
-        .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.SAF, SafFileSystem(context))
+        .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.SAF, SafFileSystem(context))
     val links = Links(context, scope, local, volumes)
     val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "unpacked")).also { vfs.register(Location.ARCHIVE, it) }
@@ -58,5 +64,8 @@ class AppGraph(val context: Context) {
 
     init {
         scope.launch(Dispatchers.IO) { thumbnails.trim() }
+        // Left over if the app was ended in the middle of something.
+        val start = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) { edits.listFiles()?.filter { it.lastModified() < start - 86_400_000 }?.forEach { it.delete() } }
     }
 }

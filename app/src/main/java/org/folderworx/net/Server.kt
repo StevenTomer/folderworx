@@ -6,7 +6,7 @@ import java.io.IOException
 /** A saved server. Secrets are kept apart from this, encrypted. */
 data class Server(
     val id: String,
-    /** [Location.SMB] or [Location.SFTP]. */
+    /** [Location.SMB], [Location.SFTP], [Location.FTP] or [Location.DAV]. */
     val scheme: String,
     val label: String,
     val host: String,
@@ -17,19 +17,57 @@ data class Server(
     val start: String = "",
     val useKey: Boolean = false,
     val askPassword: Boolean = false,
-    /** SHA-256 fingerprint of the host key accepted earlier. SFTP only. */
+    /** SHA-256 fingerprint of the host key, or of a certificate nobody vouches for, accepted earlier. */
     val hostKey: String? = null,
+    /** FTP and WebDAV only; the others always are. */
+    val encrypted: Boolean = true,
 ) {
     val name get() = label.ifBlank { host }
-    val isGuest get() = scheme == Location.SMB && user.isBlank()
+    val isGuest get() = scheme != Location.SFTP && user.isBlank()
+    val kind get() = when (scheme) { Location.SMB -> "Windows share"; Location.SFTP -> "SFTP"; Location.FTP -> "FTP"; else -> "WebDAV" }
+    /** On the same network, as far as the address tells. */
+    val seemsLocal get() = '.' !in host || Regex("""(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\..*[\d.]+""").matches(host) || Regex("""(?i).*\.(local|lan|home|internal|localdomain|home\.arpa|box)""").matches(host)
     fun at(path: String) = Location(scheme, id, Location.normalize(path))
 
     companion object {
-        fun defaultPort(scheme: String) = if (scheme == Location.SMB) 445 else 22
+        fun defaultPort(scheme: String, encrypted: Boolean = true) = when (scheme) {
+            Location.SMB -> 445
+            Location.SFTP -> 22
+            Location.FTP -> 21
+            else -> if (encrypted) 443 else 80
+        }
     }
 }
 
 data class Secrets(val password: String = "", val privateKey: String = "")
+
+/** What somebody typed or pasted as an address, taken apart. What it doesn't say is null. */
+data class Address(val host: String, val port: Int?, val path: String, val scheme: String?, val encrypted: Boolean?) {
+    companion object {
+        private val kinds = mapOf(
+            "smb" to (Location.SMB to null), "sftp" to (Location.SFTP to null), "ssh" to (Location.SFTP to null), "ftp" to (Location.FTP to null),
+            "ftps" to (Location.FTP to true), "ftpes" to (Location.FTP to true), "http" to (Location.DAV to false), "https" to (Location.DAV to true),
+            "dav" to (Location.DAV to false), "davs" to (Location.DAV to true), "webdav" to (Location.DAV to false), "webdavs" to (Location.DAV to true),
+        )
+
+        fun parse(text: String): Address {
+            var rest = text.trim().replace('\\', '/')
+            val kind = kinds[rest.substringBefore("://", "").lowercase()]
+            if ("://" in rest) rest = rest.substringAfter("://")
+            rest = rest.trimStart('/')
+            val raw = rest.substringAfter('/', "").trim('/')
+            // Web addresses spell special characters as %20 and the like; the others are typed as they are.
+            val path = if (kind?.first == Location.DAV) unescape(raw.substringBefore('?').substringBefore('#').trim('/')) else raw
+            var host = rest.substringBefore('/')
+            var port: Int? = null
+            // An IPv6 address has colons of its own.
+            Regex("""^(\[.*]|[^:]*):(\d{1,5})$""").find(host)?.let { host = it.groupValues[1]; port = it.groupValues[2].toInt() }
+            return Address(host.removeSurrounding("[", "]"), port, if (path.isEmpty()) "" else "/$path", kind?.first, kind?.second)
+        }
+
+        internal fun unescape(s: String): String = runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+    }
+}
 
 /** What the file systems need to know. Kept small so they can be tested without Android. */
 interface ServerDirectory {

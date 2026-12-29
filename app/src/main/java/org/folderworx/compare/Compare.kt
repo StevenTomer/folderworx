@@ -30,8 +30,8 @@ class Compare(private val vfs: Vfs, private val control: Control) {
     private var files = 0
 
     fun run(left: Location, right: Location, byContent: Boolean, hidden: Boolean): Compared {
-        // Some drives can't keep a file's date, so there only the size counts.
-        val times = left.scheme != Location.SAF && right.scheme != Location.SAF
+        // Some drives and servers can't keep a file's date, so there only the size counts.
+        val times = vfs[left].keepsTimes(left) && vfs[right].keepsTimes(right)
         folder(left, right, "", byContent, hidden, times)
         return Compared(pairs, failures)
     }

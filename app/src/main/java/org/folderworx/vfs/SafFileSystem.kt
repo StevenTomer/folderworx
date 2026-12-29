@@ -125,6 +125,7 @@ class SafFileSystem(private val context: Context) : FileSystem {
 
     /** Android offers no way to do this here, and a wrong date is better than a failed copy. */
     override fun setModified(location: Location, time: Long) = Unit
+    override fun keepsTimes(location: Location) = false
 
     override fun freeSpace(location: Location): Long? = null
 }

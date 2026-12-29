@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import org.folderworx.net.Address
 import org.folderworx.net.ConnectionQuestion
 import org.folderworx.net.Found
 import org.folderworx.net.HostKeyChanged
@@ -68,6 +70,8 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     val found = remember { mutableStateListOf<Found>() }
     val sftp = server.scheme == Location.SFTP
+    val smb = server.scheme == Location.SMB
+    val web = server.scheme == Location.FTP || server.scheme == Location.DAV
 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = context.canUseLocalNetwork() }
     val pickKey = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -92,16 +96,30 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
     }
 
     fun scheme(s: String) {
-        if (port == server.port.toString() && server.port == Server.defaultPort(server.scheme)) port = Server.defaultPort(s).toString()
-        server = server.copy(scheme = s, port = Server.defaultPort(s))
+        if (port == Server.defaultPort(server.scheme, server.encrypted).toString()) port = Server.defaultPort(s, server.encrypted).toString()
+        server = server.copy(scheme = s)
+    }
+
+    fun encrypt(on: Boolean) {
+        if (port == Server.defaultPort(server.scheme, server.encrypted).toString()) port = Server.defaultPort(server.scheme, on).toString()
+        server = server.copy(encrypted = on)
+    }
+
+    /** People paste whole addresses, which also say what kind of server it is. */
+    fun address(text: String) {
+        server = server.copy(host = text)
+        if ("://" !in text) return
+        val a = Address.parse(text)
+        a.scheme?.let { if (it != server.scheme) scheme(it) }
+        a.encrypted?.let { if (it != server.encrypted) encrypt(it) }
+        a.port?.let { port = it.toString() }
     }
 
     fun save() {
-        // People paste whole addresses; take them apart.
-        var host = server.host.trim().removePrefix("smb://").removePrefix("sftp://").replace('\\', '/').trimStart('/')
-        var start = server.start.trim()
-        if ('/' in host) { if (start.isEmpty()) start = "/" + host.substringAfter('/').trim('/'); host = host.substringBefore('/') }
-        val p = port.toIntOrNull()?.takeIf { it in 1..65535 }
+        val address = Address.parse(server.host)
+        val host = address.host
+        val start = server.start.trim().ifEmpty { address.path }
+        val p = (address.port ?: port.toIntOrNull())?.takeIf { it in 1..65535 }
         problem = when {
             host.isEmpty() -> "Enter the server’s address."
             p == null -> "The port must be a number up to 65535."
@@ -124,9 +142,11 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
         onDismissRequest = close, title = { Text(if (existing == null) "Add a server" else "Edit server") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!sftp, { scheme(Location.SMB) }, { Text("Windows share (SMB)") })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(smb, { scheme(Location.SMB) }, { Text("Windows share (SMB)") })
                     FilterChip(sftp, { scheme(Location.SFTP) }, { Text("SFTP") })
+                    FilterChip(server.scheme == Location.FTP, { scheme(Location.FTP) }, { Text("FTP") })
+                    FilterChip(server.scheme == Location.DAV, { scheme(Location.DAV) }, { Text("WebDAV") })
                 }
                 if (!allowed) {
                     Text("Android asks before an app may reach devices on your own network. Without it, servers at home can’t be found or opened.", style = MaterialTheme.typography.bodySmall)
@@ -140,7 +160,7 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                     }
                     fitting.forEach { f ->
                         Column(Modifier.fillMaxWidth().clickable {
-                            server = server.copy(scheme = f.scheme, host = f.host, port = f.port, label = f.name)
+                            server = server.copy(scheme = f.scheme, host = f.host, port = f.port, label = f.name, encrypted = f.encrypted)
                             port = f.port.toString()
                         }.heightIn(min = 48.dp).padding(vertical = 4.dp)) {
                             Text(f.name)
@@ -149,12 +169,20 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(server.host, { server = server.copy(host = it) }, Modifier.weight(1f), label = { Text("Address") }, placeholder = { Text("192.168.0.10") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    OutlinedTextField(server.host, ::address, Modifier.weight(1f), label = { Text("Address") }, placeholder = { Text(if (server.scheme == Location.DAV) "cloud.example.com" else "192.168.0.10") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                     OutlinedTextField(port, { port = it }, Modifier.width(84.dp), label = { Text("Port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                }
+                if (server.scheme == Location.DAV) Text("For Nextcloud and most others the server’s name is enough. If it isn’t, paste the whole WebDAV address.", style = MaterialTheme.typography.bodySmall)
+                if (web) {
+                    Row(Modifier.fillMaxWidth().clickable { encrypt(!server.encrypted) }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(server.encrypted, { encrypt(it) })
+                        Text(if (server.scheme == Location.FTP) "Encrypt the connection (FTPS)" else "Encrypt the connection (HTTPS)")
+                    }
+                    if (!server.encrypted) Text("Others on the network can then read the files, and usually the password too. Only do this at home.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedTextField(
                     server.user, { server = server.copy(user = it) }, Modifier.fillMaxWidth(), label = { Text("User name") }, singleLine = true,
-                    supportingText = if (sftp) null else ({ Text("Leave empty to connect as a guest") }), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    supportingText = if (sftp) null else ({ Text(if (server.scheme == Location.FTP) "Leave empty to connect anonymously" else "Leave empty to connect as a guest") }), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 )
                 if (sftp) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!server.useKey, { server = server.copy(useKey = false) }, { Text("Password") })
@@ -174,8 +202,8 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                 }
                 OutlinedTextField(server.label, { server = server.copy(label = it) }, Modifier.fillMaxWidth(), label = { Text("Name in the list (optional)") }, singleLine = true)
                 if (!more) TextButton({ more = true }) { Text("More options") } else {
-                    OutlinedTextField(server.start, { server = server.copy(start = it) }, Modifier.fillMaxWidth(), label = { Text(if (sftp) "Start folder (optional)" else "Share and folder (optional)") }, singleLine = true)
-                    if (!sftp) OutlinedTextField(server.domain, { server = server.copy(domain = it) }, Modifier.fillMaxWidth(), label = { Text("Domain (optional)") }, singleLine = true)
+                    OutlinedTextField(server.start, { server = server.copy(start = it) }, Modifier.fillMaxWidth(), label = { Text(if (!smb) "Start folder (optional)" else "Share and folder (optional)") }, singleLine = true)
+                    if (smb) OutlinedTextField(server.domain, { server = server.copy(domain = it) }, Modifier.fillMaxWidth(), label = { Text("Domain (optional)") }, singleLine = true)
                 }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -217,8 +245,8 @@ fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Un
             )
         }
         is HostKeyUnknown -> Ask(
-            "Is this your server?", "You are connecting to ${q.server.name} for the first time. Its fingerprint is:", "Trust and connect", close,
-            content = { Text(q.fingerprint, Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.Monospace); Text("On the server, “ssh-keygen -lf” with its public key file shows the same text.", style = MaterialTheme.typography.bodySmall) },
+            "Is this your server?", if (q.server.scheme == Location.SFTP) "You are connecting to ${q.server.name} for the first time. Its fingerprint is:" else "No authority that Android knows vouches for the certificate of ${q.server.name}. That is usual for a server at home, but not for one on the internet. Its SHA-256 fingerprint is:", "Trust and connect", close,
+            content = { Text(q.fingerprint, Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.Monospace); Text(if (q.server.scheme == Location.SFTP) "On the server, “ssh-keygen -lf” with its public key file shows the same text." else "The server’s settings, or a browser on a computer you trust, show the same text.", style = MaterialTheme.typography.bodySmall) },
         ) { model.graph.servers.trust(q.server, q.fingerprint); retry() }
         is HostKeyChanged -> {
             var sure by remember(q) { mutableStateOf(false) }

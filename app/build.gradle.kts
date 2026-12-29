@@ -14,8 +14,8 @@ android {
         applicationId = "org.folderworx"
         minSdk = 30
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.0"
+        versionCode = 5
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -68,6 +68,8 @@ dependencies {
     implementation(libs.smbj)
     implementation(libs.dcerpc)
     implementation(libs.sshj)
+    implementation(libs.commons.net)
+    implementation(libs.okhttp)
     implementation(libs.bcprov)
     implementation(libs.bcpkix)
     implementation(libs.libarchive)

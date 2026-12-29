@@ -35,7 +35,7 @@ class ServersProvider : DocumentsProvider() {
             add(Root.COLUMN_ROOT_ID, s.id)
             add(Root.COLUMN_DOCUMENT_ID, s.at(s.start).toString())
             add(Root.COLUMN_TITLE, s.name)
-            add(Root.COLUMN_SUMMARY, listOfNotNull(if (s.scheme == Location.SMB) "Windows share" else "SFTP", s.user.ifEmpty { null }, "FolderWorX").joinToString(", "))
+            add(Root.COLUMN_SUMMARY, listOfNotNull(s.kind, s.user.ifEmpty { null }, "FolderWorX").joinToString(", "))
             add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
             add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD)
         }
@@ -108,7 +108,7 @@ class ServersProvider : DocumentsProvider() {
         var l = dir.child(clean)
         var n = 2
         while (fs.stat(l) != null) l = dir.child(Transfer.numbered(clean, n++, isDir))
-        if (isDir) fs.mkdir(l) else fs.output(l).close()
+        if (isDir) fs.mkdir(l) else fs.output(l, 0).close()
         changed(l)
         l.toString()
     }

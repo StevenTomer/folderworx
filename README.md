@@ -9,7 +9,8 @@ Made for touch, on phones and tablets alike.
   you type. Filter by kind, date and size. The start screen shows recent files, favorites and storage.
 - **Open**: one tap opens a file in its app, including straight from a server or an archive, without copying it first.
   "Open with" can be remembered for each file type.
-- **Servers**: Windows and Samba shares (SMB 2 and 3) and SFTP, with a password or a private key. They work like any
+- **Servers**: Windows and Samba shares (SMB 2 and 3), SFTP with a password or a private key, FTP with or without
+  encryption (FTPS), and WebDAV, which Nextcloud, ownCloud and many network drives offer. They work like any
   other folder, and they also appear in Android's own Open and Save dialogs, so every app can use them.
 - **Manage**: copy, move, rename many files at once with a preview, trash with undo, tabs, sortable columns, compact list
   and thumbnails. Copies run in the background and can be paused. A file only gets its name once it is complete, and a
@@ -36,7 +37,7 @@ folders.
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-The SMB and SFTP tests need a throwaway server, see [testserver](testserver/README.md). The archive tests run on a device
+The server tests need a throwaway server, see [testserver](testserver/README.md). The archive tests run on a device
 or emulator: `./gradlew connectedDebugAndroidTest`. See [PLAN.md](PLAN.md) for the design.
 
 ## License
