@@ -1,0 +1,173 @@
+package org.folderworx.desktop
+
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.runBlocking
+import org.folderworx.ui.BrowserModel
+import org.folderworx.ui.Place
+import org.folderworx.vfs.Location
+import org.jetbrains.skia.EncodedImageFormat
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.awt.EventQueue
+import java.io.File
+
+/** The whole window, drawn in memory and used with a pretend mouse and keyboard. */
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+class ScreenTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val home by lazy { tmp.newFolder("home").also { h ->
+        for (d in listOf("Documents/Taxes", "Pictures", "Music")) File(h, d).mkdirs()
+        File(h, "notes.txt").writeText("hello"); File(h, "lease.pdf").writeText("x".repeat(5000)); File(h, "song.mp3").writeText("x"); File(h, ".hidden").writeText("x")
+        for (i in 1..30) File(h, "Documents/file %02d.txt".format(i)).writeText("$i")
+    } }
+    private var dark = false
+    private val graph by lazy { DesktopGraph(DesktopPlatform { dark }, home.path, File(tmp.root, "c"), File(tmp.root, "d"), File(tmp.root, "k"), File(tmp.root, "Trash")) { listOf(Mount("/dev/x", "/", "ext4", true)) } }
+    private lateinit var model: BrowserModel
+    private lateinit var scene: ImageComposeScene
+    private lateinit var shell: DesktopShell
+    private var width = 1180
+    private var clock = 0L
+
+    private fun <T> ui(block: () -> T): T { var r: Result<T>? = null; EventQueue.invokeAndWait { r = runCatching(block) }; return r!!.getOrThrow() }
+
+    private fun start(w: Int = 1180, h: Int = 760, density: Float = 1f) {
+        width = w
+        ui {
+            model = BrowserModel(graph)
+            shell = DesktopShell(graph, model::say) {}
+            scene = ImageComposeScene((w * density).toInt(), (h * density).toInt(), Density(density), kotlinx.coroutines.Dispatchers.Main) { App(graph, model, shell, Location.local(home.path)) }
+        }
+        until("the folder") { text("lease.pdf") != null }
+    }
+    @After fun end() { if (::scene.isInitialized) ui { scene.close() } }
+
+    private fun frame() = ui { clock += 16_000_000; scene.render(clock) }
+    private fun settle() = repeat(30) { frame(); Thread.sleep(3) }
+    private fun until(what: String, ok: () -> Boolean) {
+        val end = System.nanoTime() + 8_000_000_000
+        while (true) { frame(); if (ui(ok)) break; if (System.nanoTime() > end) { shot("failed"); error("never came: $what; shown: ${ui { nodes().mapNotNull(::words) }}") }; Thread.sleep(10) }
+        settle()
+    }
+    private fun nodes(): List<SemanticsNode> = scene.semanticsOwners.flatMap { o -> ArrayList<SemanticsNode>().also { l -> fun walk(n: SemanticsNode) { l += n; n.children.forEach(::walk) }; walk(o.unmergedRootSemanticsNode) } }
+    private fun words(n: SemanticsNode) = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("") ?: n.config.getOrNull(SemanticsProperties.EditableText)?.text
+    private fun text(s: String): SemanticsNode? = nodes().lastOrNull { words(it) == s }
+    private fun middle(s: String): Offset = ui { (text(s) ?: error("“$s” is not shown: ${nodes().mapNotNull(::words)}")).boundsInRoot.center }
+
+    private fun click(at: Offset, times: Int = 1, button: PointerButton = PointerButton.Primary, ctrl: Boolean = false, shift: Boolean = false) {
+        val k = PointerKeyboardModifiers(isCtrlPressed = ctrl, isShiftPressed = shift)
+        val held = PointerButtons(isPrimaryPressed = button == PointerButton.Primary, isSecondaryPressed = button == PointerButton.Secondary, isBackPressed = button == PointerButton.Back)
+        clock += 1_000_000_000
+        ui { scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = clock / 1_000_000, keyboardModifiers = k) }
+        repeat(times) {
+            ui { scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = clock / 1_000_000, buttons = held, keyboardModifiers = k, button = button) }
+            frame()
+            ui { scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = clock / 1_000_000, buttons = PointerButtons(), keyboardModifiers = k, button = button) }
+            repeat(3) { frame() }
+        }
+        settle()
+    }
+    private fun click(s: String, times: Int = 1, button: PointerButton = PointerButton.Primary, ctrl: Boolean = false, shift: Boolean = false) = click(middle(s), times, button, ctrl, shift)
+    private fun key(k: Key, char: Char? = null, ctrl: Boolean = false, shift: Boolean = false, alt: Boolean = false) {
+        for (t in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) ui {
+            val e = KeyEvent(k, t, char?.code ?: 0xffff, isCtrlPressed = ctrl, isShiftPressed = shift, isAltPressed = alt, nativeEvent = java.awt.event.KeyEvent(javax.swing.JPanel(), if (t == KeyEventType.KeyDown) java.awt.event.KeyEvent.KEY_PRESSED else java.awt.event.KeyEvent.KEY_RELEASED, 0, (if (ctrl) 128 else 0) + (if (shift) 64 else 0) + (if (alt) 512 else 0), (k.keyCode shr 32).toInt(), char ?: '\uffff'))
+            before(e, model)
+            if (!scene.sendKeyEvent(e)) after(e, model, shell)
+        }
+        if (char != null) ui { scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, char.code, nativeEvent = java.awt.event.KeyEvent(javax.swing.JPanel(), java.awt.event.KeyEvent.KEY_TYPED, 0, 0, 0, char))) }
+        settle()
+    }
+    private fun shot(name: String) { settle(); ui { scene.render(clock).encodeToData(EncodedImageFormat.PNG)!!.bytes }.let { File("build/shots").apply { mkdirs() }.resolve("$name.png").writeBytes(it) } }
+    private val chosen get() = ui { model.pane.selection.map { it.name }.sorted() }
+    private val folder get() = ui { model.pane.folder?.path?.removePrefix(home.path) }
+
+    @Test fun mouse() {
+        start()
+        shot("home")
+        click("lease.pdf"); assertEquals(listOf("lease.pdf"), chosen)
+        shot("selected")
+        click("notes.txt"); assertEquals(listOf("notes.txt"), chosen)
+        click("lease.pdf", ctrl = true); assertEquals(listOf("lease.pdf", "notes.txt"), chosen)
+        click("lease.pdf", ctrl = true); assertEquals(listOf("notes.txt"), chosen)
+        click("lease.pdf"); click("song.mp3", shift = true); assertEquals(listOf("lease.pdf", "notes.txt", "song.mp3"), chosen)
+        click("notes.txt", button = PointerButton.Secondary); assertEquals("a right click keeps the selection", 3, chosen.size)
+        shot("menu")
+        assertTrue(ui { text("Cut") != null && text("Share") == null })
+        click(Offset(1100f, 650f)); assertTrue(ui { text("Cut") == null })
+        ui { model.pane.selection = emptySet() }; settle(); click("lease.pdf", button = PointerButton.Secondary); assertEquals(listOf("lease.pdf"), chosen); shot("menu-one"); click(Offset(1100f, 650f))
+        click(Offset(1100f, 650f), button = PointerButton.Secondary); shot("menu-folder"); assertTrue(ui { text("Folder properties") != null }); click(Offset(1100f, 690f))
+        assertEquals("one click does not open", "", folder)
+        click(ui { nodes().last { words(it) == "Documents" } .boundsInRoot.center }, times = 2)
+        until("Documents") { text("Taxes") != null }
+        assertEquals("/Documents", folder)
+        click(Offset(600f, 300f), button = PointerButton.Back)
+        until("home again") { text("lease.pdf") != null }
+        assertEquals("", folder)
+    }
+
+    @Test fun keyboard() {
+        start()
+        key(Key.DirectionDown); key(Key.DirectionDown); assertEquals(1, chosen.size)
+        key(Key.DirectionDown, shift = true); assertEquals(2, chosen.size)
+        key(Key.A, ctrl = true); assertEquals(6, chosen.size)
+        key(Key.H, ctrl = true)
+        click("notes.txt"); key(Key.F2); assertTrue(ui { model.dialog != null }); shot("rename"); ui { model.dialog = null }
+        until("closed") { model.dialog == null }
+        click("notes.txt"); key(Key.Delete)
+        until("the trash") { model.dialog != null || !File(home, "notes.txt").exists() }
+        shot("delete")
+        click("Move to trash")
+        until("it is gone") { !File(home, "notes.txt").exists() && text("notes.txt") == null }
+        assertEquals("hello", File(tmp.root, "Trash/files/notes.txt").readText())
+        ui { model.pane.go(Place.Bin) }
+        until("the trash list") { text("notes.txt") != null }
+        shot("trash")
+    }
+
+    @Test fun typingSearches() {
+        start()
+        key(Key.L, 'l'); key(Key.E, 'e'); key(Key.A, 'a')
+        until("the search") { model.pane.query == "lea" }
+        until("what was found") { text("lease.pdf") != null && text("song.mp3") == null }
+        shot("search")
+        key(Key.Escape)
+    }
+
+    @Test fun looks() {
+        dark = true; start(900, 600, 2f); shot("dark-double")
+        ui { scene.close() }
+        dark = false; start(420, 700); shot("narrow")
+    }
+
+    @Test fun boxSelection() {
+        start()
+        ui { model.pane.go(Place.Folder(Location.local(home.path + "/Documents"))) }
+        until("Documents") { text("file 01.txt") != null }
+        val a = middle("file 01.txt").copy(x = width - 30f); val b = middle("file 04.txt").copy(x = 700f)
+        fun send(t: PointerEventType, p: Offset, down: Boolean) { clock += 50_000_000; ui { scene.sendPointerEvent(t, p, timeMillis = clock / 1_000_000, buttons = PointerButtons(isPrimaryPressed = down), button = if (t == PointerEventType.Move) null else PointerButton.Primary) }; frame() }
+        send(PointerEventType.Move, a, false); send(PointerEventType.Press, a, true)
+        for (i in 1..10) send(PointerEventType.Move, a + (b - a) * (i / 10f), true)
+        shot("box")
+        send(PointerEventType.Release, b, false); settle()
+        assertEquals((1..4).map { "file 0$it.txt" }, chosen)
+    }
+}

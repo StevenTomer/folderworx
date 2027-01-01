@@ -70,6 +70,7 @@ fun SettingsScreen(graph: AppGraph, prefs: Prefs, onClose: () -> Unit) {
             FilterChip(prefs.startFolder == home, { set { setStartFolder(home) } }, { Text(graph.volumes.volumeOf(home)?.takeIf { it.location == home }?.name ?: home.name) })
         }
         SectionTitle("Opening files")
+        if (graph.platform.hasMouse) line("Open with a single click", "Otherwise one click selects and two open", { set { setSingleClick(!prefs.singleClick) } }) { Switch(prefs.singleClick, { set { setSingleClick(it) } }) }
         line("Forget default apps", if (prefs.openWith.isEmpty()) "None chosen" else prefs.openWith.keys.joinToString { ".$it" }, { set { clearOpenWith() } })
         line("Clear the list of opened files", onClick = { set { clearOpened() } })
         SectionTitle("About")

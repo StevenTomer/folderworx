@@ -164,7 +164,7 @@ class TransferTest {
     }
 
     @Test fun trashAndRestore() {
-        val trash = Trash(local) { listOf(tmp.root.path) }
+        val trash = org.folderworx.ops.FolderTrash(local) { listOf(tmp.root.path) }
         val f = a.put("d/f", "data")
         val t = trash.put(File(a, "d").loc())
         assertFalse(f.exists())

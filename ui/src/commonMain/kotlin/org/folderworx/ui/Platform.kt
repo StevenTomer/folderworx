@@ -3,6 +3,7 @@ package org.folderworx.ui
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -23,10 +24,19 @@ interface Platform {
     val name: String
     val version: String
     val deviceIcon: ImageVector
+    /** Title above the disks. */
+    val deviceTitle: String get() = "Device"
     /** Why some folders can't be read here. */
     val unreadable: String
     /** What only this version of the app is built on. */
     val libraries: List<Library>
+
+    /** "tap" or "click", for messages. */
+    val tap: String get() = "tap"
+    /** Files are mostly clicked, not touched: one click selects, two open, and the right button shows a menu. */
+    val hasMouse: Boolean get() = false
+    val canShare: Boolean get() = true
+    @Composable fun isDark(): Boolean = androidx.compose.foundation.isSystemInDarkTheme()
 
     val hasWallpaperColors: Boolean
     @Composable fun wallpaperColors(dark: Boolean): ColorScheme
@@ -63,6 +73,14 @@ interface Platform {
     /** Files dragged from this app, or null if they come from another. */
     fun dragged(event: DragAndDropEvent): DraggedFiles?
 
+    /** Lets the mouse drag files out of the list. */
+    fun dragSource(files: () -> List<Entry>): Modifier = Modifier
+
+    /** Lets other programs paste these files, too. */
+    fun offer(files: Clipboard?) {}
+    /** Files that another program has copied. */
+    fun offered(): Clipboard? = null
+
     /** Finds another device and connects to it. */
     @Composable fun DeviceDialog(model: BrowserModel, close: () -> Unit)
 }
@@ -85,7 +103,7 @@ interface Shell {
     fun save(to: Location)
 }
 
-class AppChoice(val id: String, val label: String, val icon: ImageBitmap)
+class AppChoice(val id: String, val label: String, val icon: ImageBitmap?)
 
 /** The other apps on this device. */
 interface Opener {

@@ -254,7 +254,7 @@ class TextActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val prefs = model.graph.prefs.collectAsStateWithLifecycle().value ?: return@setContent
-            val dark = isDark(prefs)
+            val dark = isDark(model.graph.platform, prefs)
             LaunchedEffect(dark) {
                 val clear = android.graphics.Color.TRANSPARENT
                 val style = if (dark) androidx.activity.SystemBarStyle.dark(clear) else androidx.activity.SystemBarStyle.light(clear, clear)

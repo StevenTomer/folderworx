@@ -15,7 +15,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
 /** Files on the device, SD cards and readable USB drives. */
-class LocalFileSystem : FileSystem {
+class LocalFileSystem(private val denied: (name: String) -> String = { "Android does not allow access to “$it”." }) : FileSystem {
     private fun path(l: Location): Path = File(l.path).toPath()
 
     override fun list(dir: Location, onBatch: (List<Entry>) -> Unit) = translate(dir) {
@@ -102,7 +102,7 @@ class LocalFileSystem : FileSystem {
     } catch (_: NoSuchFileException) {
         throw NotFoundException(l)
     } catch (_: AccessDeniedException) {
-        throw AccessException(if (isBlocked(l.path)) BLOCKED else "Android does not allow access to “${l.name}”.")
+        throw AccessException(if (isBlocked(l.path)) BLOCKED else denied(l.name))
     } catch (_: DirectoryNotEmptyException) {
         throw IOException("The folder “${l.name}” is not empty.")
     } catch (e: FileSystemException) {

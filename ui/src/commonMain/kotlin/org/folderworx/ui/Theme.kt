@@ -1,7 +1,6 @@
 package org.folderworx.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -29,15 +28,15 @@ private val dark = darkColorScheme(
 )
 
 @Composable
-fun isDark(prefs: Prefs) = when (prefs.theme) {
-    ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+fun isDark(platform: Platform, prefs: Prefs) = when (prefs.theme) {
+    ThemeChoice.SYSTEM -> platform.isDark()
     ThemeChoice.LIGHT -> false
     ThemeChoice.DARK -> true
 }
 
 @Composable
 fun FolderWorXTheme(platform: Platform, prefs: Prefs, content: @Composable () -> Unit) {
-    val dark = isDark(prefs)
+    val dark = isDark(platform, prefs)
     val scheme = when {
         prefs.dynamicColor && platform.hasWallpaperColors -> platform.wallpaperColors(dark)
         dark -> org.folderworx.ui.dark

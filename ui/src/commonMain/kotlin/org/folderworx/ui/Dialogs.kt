@@ -18,6 +18,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -269,7 +272,7 @@ private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, shell: Shell
                             }.heightIn(min = 52.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Image(app.icon, null, Modifier.size(36.dp))
+                            if (app.icon != null) Image(app.icon, null, Modifier.size(36.dp)) else Icon(Icons.Default.Apps, null, Modifier.size(36.dp))
                             Spacer(Modifier.width(14.dp))
                             Text(app.label, style = MaterialTheme.typography.bodyLarge)
                         }

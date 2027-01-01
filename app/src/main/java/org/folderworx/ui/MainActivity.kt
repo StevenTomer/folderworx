@@ -59,7 +59,7 @@ abstract class BrowserActivity : ComponentActivity() {
         setContent {
             // Nothing is drawn until the settings are read, which takes a few milliseconds.
             val prefs = graph.prefs.collectAsStateWithLifecycle().value ?: return@setContent
-            val dark = isDark(prefs)
+            val dark = isDark(graph.platform, prefs)
             LaunchedEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)

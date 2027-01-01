@@ -91,7 +91,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (current || place != null && place == here) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                 .then(if (target != null) Modifier.dropTarget(target, drop) else Modifier)
-                .clickable(onClick = action).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                .clickable(onClick = action).heightIn(min = if (model.graph.platform.hasMouse) 40.dp else 48.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -111,7 +111,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
         head("Favorites")
         if (prefs.favorites.isEmpty()) Text("Tap the star next to a folder’s name to keep it here.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) { close(); model.openFavorite(shell, it) } }
-        head("Device")
+        head(model.graph.platform.deviceTitle)
         rememberVolumes(model).forEach { v ->
             line(if (v.removable) Icons.Default.SdCard else model.graph.platform.deviceIcon, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
         }

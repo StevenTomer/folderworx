@@ -84,6 +84,15 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     var secondActive by mutableStateOf(false)
     var clipboard by mutableStateOf<Clipboard?>(null)
     var dialog by mutableStateOf<Dialog?>(null)
+    var settings by mutableStateOf(false)
+    /** The search field has the keyboard. */
+    var typing by mutableStateOf(false)
+    /** Goes up when the keyboard asks for the search field. */
+    var searchAsked by mutableIntStateOf(0)
+    /** Puts the keyboard into the search field at once, so that the letter that started it goes there. */
+    var searchNow: () -> Unit = {}
+    /** Something else is on top of the files. */
+    val covered get() = dialog != null || settings || usageAt != null || comparing != null || graph.jobs.question.value != null
     val messages = MutableSharedFlow<Message>(extraBufferCapacity = 8)
 
     val pane: PaneModel get() = second?.takeIf { secondActive } ?: tabs[tab]
@@ -292,15 +301,16 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
         val s = pane.selection.toList()
         if (s.isEmpty()) return
         clipboard = Clipboard(s, cut)
+        graph.platform.offer(clipboard!!)
         pane.selection = emptySet()
-        say(if (cut) "Ready to move ${items(s.size)}. Go to a folder and tap Paste." else "Copied ${items(s.size)}. Go to a folder and tap Paste.")
+        say(if (cut) "Ready to move ${items(s.size)}. Go to a folder and ${graph.platform.tap} Paste." else "Copied ${items(s.size)}. Go to a folder and ${graph.platform.tap} Paste.")
     }
 
-    fun paste() {
+    fun paste(into: Location? = pane.folder) {
         val c = clipboard ?: return
-        val to = pane.folder ?: return
+        val to = into ?: return
         transfer(c.items, to, c.cut)
-        if (c.cut) clipboard = null
+        if (c.cut) { clipboard = null; graph.platform.offer(null) }
     }
 
     fun transfer(sources: List<Location>, to: Location, move: Boolean) {

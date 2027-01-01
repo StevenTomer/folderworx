@@ -34,6 +34,8 @@ data class Prefs(
     val showHidden: Boolean = false,
     val theme: ThemeChoice = ThemeChoice.SYSTEM,
     val dynamicColor: Boolean = true,
+    /** With a mouse: one click opens instead of two. */
+    val singleClick: Boolean = false,
     /** Opens here instead of the start screen. */
     val startFolder: Location? = null,
     val favorites: List<Location> = emptyList(),
@@ -54,6 +56,7 @@ class Settings(private val store: DataStore<Preferences>, private val defaultFav
         val hidden = booleanPreferencesKey("show_hidden")
         val theme = stringPreferencesKey("theme")
         val dynamic = booleanPreferencesKey("dynamic_color")
+        val single = booleanPreferencesKey("single_click")
         val start = stringPreferencesKey("start_folder")
         val favorites = stringPreferencesKey("favorites")
         val opened = stringPreferencesKey("opened")
@@ -68,6 +71,7 @@ class Settings(private val store: DataStore<Preferences>, private val defaultFav
             showHidden = p[K.hidden] ?: false,
             theme = p[K.theme]?.let { t -> ThemeChoice.entries.find { it.name == t } } ?: ThemeChoice.SYSTEM,
             dynamicColor = p[K.dynamic] ?: true,
+            singleClick = p[K.single] ?: false,
             startFolder = p[K.start]?.let(Location::parse),
             favorites = p[K.favorites]?.let(::strings)?.mapNotNull(Location::parse) ?: defaultFavorites(),
             opened = p[K.opened]?.let(::decodeOpened).orEmpty(),
@@ -81,6 +85,7 @@ class Settings(private val store: DataStore<Preferences>, private val defaultFav
     suspend fun setShowHidden(on: Boolean) = store.edit { it[K.hidden] = on }
     suspend fun setTheme(t: ThemeChoice) = store.edit { it[K.theme] = t.name }
     suspend fun setDynamicColor(on: Boolean) = store.edit { it[K.dynamic] = on }
+    suspend fun setSingleClick(on: Boolean) = store.edit { it[K.single] = on }
     suspend fun setStartFolder(l: Location?) = store.edit { if (l == null) it.remove(K.start) else it[K.start] = l.toString() }
     suspend fun setFavorites(list: List<Location>) = store.edit { p ->
         p[K.favorites] = JSONArray(list.map { it.toString() }).toString()

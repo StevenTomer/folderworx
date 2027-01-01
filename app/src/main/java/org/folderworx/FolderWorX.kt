@@ -34,7 +34,7 @@ import org.folderworx.net.SftpFileSystem
 import org.folderworx.net.SmbFileSystem
 import org.folderworx.ops.AndroidJobsHome
 import org.folderworx.ops.Jobs
-import org.folderworx.ops.Trash
+import org.folderworx.ops.FolderTrash
 import org.folderworx.search.DeviceIndex
 import org.folderworx.ui.AndroidThumbnails
 import org.folderworx.vfs.ContentFileSystem
@@ -77,7 +77,7 @@ class AndroidGraph(val context: Context) : AppGraph {
     override val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     override val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "unpacked"), AndroidArchives).also { vfs.register(Location.ARCHIVE, it) }
     override val packing = Packing(vfs, archives)
-    override val trash = Trash(local) { volumes.roots() }
+    override val trash = FolderTrash(local) { volumes.roots() }
     override val jobs = Jobs(AndroidJobsHome(context), scope, vfs, trash)
     override val index = DeviceIndex(context, vfs)
     override val thumbnails = AndroidThumbnails(context, vfs) { it.scheme == Location.PEER && devices.isSlow(it) }

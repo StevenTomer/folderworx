@@ -377,7 +377,15 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
         }
     }
 
+    fun up() { above()?.let(::go) }
+
     // Selection
+
+    /** The list on screen, for the keyboard, and where the last click or key was. */
+    var grid: androidx.compose.foundation.lazy.grid.LazyGridState? = null
+    var cursor: Location? = null
+    var anchor: Location? = null
+    fun reveal(index: Int) { scope.launch { grid?.scrollToItem(index) } }
 
     fun toggle(l: Location) { selection = if (l in selection) selection - l else selection + l }
     fun selectAll() { selection = visible().mapTo(HashSet()) { it.location } }

@@ -124,6 +124,9 @@ fun FileList(
     onOpen: (Entry) -> Unit,
     onSelect: (Set<Location>) -> Unit,
     onDrop: (DragAndDropEvent, Location) -> Boolean,
+    /** Only with a mouse. */
+    clicks: Clicks? = null,
+    onEmptyMenu: (androidx.compose.ui.geometry.Offset) -> Unit = {},
     header: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -133,7 +136,9 @@ fun FileList(
     val currentRows by rememberUpdatedState(rows)
     val select by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
-    val drag = LocalGraph.current.platform.dragStarter()
+    val platform = LocalGraph.current.platform
+    val drag = platform.dragStarter()
+    val hold = remember { Hold() }
 
     Box(modifier) {
         LazyVerticalGrid(
@@ -141,6 +146,9 @@ fun FileList(
             state = state,
             contentPadding = PaddingValues(start = if (layout == Layout.GRID) 8.dp else 0.dp, end = if (layout == Layout.GRID) 16.dp else 0.dp, bottom = 16.dp),
             modifier = Modifier.fillMaxSize().then(
+                if (clicks != null) Modifier.boxSelection(
+                    state, { r -> r.mapNotNull { (currentRows.getOrNull(it - if (header != null) 1 else 0) as? ListRow.File)?.entry?.location } }, { currentSelection }, select, onEmptyMenu, hold,
+                ) else
                 // While selecting, sliding a finger down the icons selects everything it passes.
                 if (selecting && layout != Layout.GRID) Modifier.pointerInput(Unit) {
                     val strip = with(density) { 64.dp.toPx() }
@@ -179,7 +187,12 @@ fun FileList(
                     is ListRow.File -> {
                         val e = row.entry
                         val chosen = e.location in selection
-                        val tile = Modifier
+                        val grip = if (clicks != null) Modifier.grip(hold).then(platform.dragSource { files.filter { it.location in currentSelection }.ifEmpty { listOf(e) } }) else Modifier
+                        val tile = if (clicks != null) Modifier.clicks(e, clicks)
+                            .then(if (layout == Layout.GRID) grip else Modifier)
+                            .then(if (e.isDir) Modifier.dropTarget(e.location, onDrop) else Modifier)
+                            .semantics { selected = chosen }
+                        else Modifier
                             .combinedClickable(
                                 onLongClickLabel = "Select",
                                 onLongClick = {
@@ -193,8 +206,8 @@ fun FileList(
                             .semantics { selected = chosen }
                         when (layout) {
                             Layout.GRID -> GridTile(e, chosen, selecting, row.showPath, tile)
-                            Layout.DETAILS -> if (wide && !row.showPath) WideRow(e, chosen, selecting, tile) else TwoLineRow(e, chosen, selecting, row.showPath, tile)
-                            Layout.COMPACT -> CompactRow(e, chosen, selecting, row.showPath, tile)
+                            Layout.DETAILS -> if (wide && !row.showPath) WideRow(e, chosen, selecting, tile, grip) else TwoLineRow(e, chosen, selecting, row.showPath, tile, grip)
+                            Layout.COMPACT -> CompactRow(e, chosen, selecting, row.showPath, tile, grip)
                         }
                     }
                 }
@@ -284,15 +297,15 @@ fun placeOf(l: Location, graph: AppGraph): String {
 }
 
 @Composable
-private fun TwoLineRow(e: Entry, chosen: Boolean, selecting: Boolean, showPath: Boolean, modifier: Modifier) {
+private fun TwoLineRow(e: Entry, chosen: Boolean, selecting: Boolean, showPath: Boolean, modifier: Modifier, grip: Modifier) {
     Row(
         Modifier.fillMaxWidth().background(background(chosen)).then(modifier).heightIn(min = 60.dp).padding(start = 16.dp, end = 20.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FileIcon(e, 40.dp)
+        FileIcon(e, 40.dp, grip)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(e.name, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            Text(e.name, grip, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
             val facts = listOfNotNull(if (e.isDir) folderCount(e) else formatSize(e.size), formatDate(e.modified).ifEmpty { null })
             Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             if (showPath) Text(
@@ -309,16 +322,17 @@ val TypeWidth = 90.dp
 val DateWidth = 130.dp
 
 @Composable
-private fun WideRow(e: Entry, chosen: Boolean, selecting: Boolean, modifier: Modifier) {
+private fun WideRow(e: Entry, chosen: Boolean, selecting: Boolean, modifier: Modifier, grip: Modifier) {
+    val mouse = LocalGraph.current.platform.hasMouse
     val small = MaterialTheme.typography.bodyMedium
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().background(background(chosen)).then(modifier).heightIn(min = 48.dp).padding(start = 16.dp, end = 24.dp, top = 5.dp, bottom = 5.dp),
+        Modifier.fillMaxWidth().background(background(chosen)).then(modifier).heightIn(min = if (mouse) 36.dp else 48.dp).padding(start = 16.dp, end = 24.dp, top = if (mouse) 3.dp else 5.dp, bottom = if (mouse) 3.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FileIcon(e, 32.dp)
+        FileIcon(e, if (mouse) 26.dp else 32.dp, grip)
         Spacer(Modifier.width(14.dp))
-        Text(e.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 8, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f)) { Text(e.name, grip, style = if (mouse) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis) }
         Spacer(Modifier.width(12.dp))
         Text(if (e.isDir) folderCount(e).orEmpty() else formatSize(e.size), Modifier.width(SizeWidth), dim, style = small, maxLines = 1)
         Text(if (e.isDir) "Folder" else e.extension.uppercase().ifEmpty { "File" }, Modifier.width(TypeWidth), dim, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -329,15 +343,15 @@ private fun WideRow(e: Entry, chosen: Boolean, selecting: Boolean, modifier: Mod
 }
 
 @Composable
-private fun CompactRow(e: Entry, chosen: Boolean, selecting: Boolean, showPath: Boolean, modifier: Modifier) {
+private fun CompactRow(e: Entry, chosen: Boolean, selecting: Boolean, showPath: Boolean, modifier: Modifier, grip: Modifier) {
     Row(
         Modifier.fillMaxWidth().background(background(chosen)).then(modifier).heightIn(min = 48.dp).padding(start = 16.dp, end = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FileIcon(e, 26.dp)
+        FileIcon(e, 26.dp, grip)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(e.name, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            Text(e.name, grip, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
             if (showPath) Text(placeOf(e.location, LocalGraph.current), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.StartEllipsis)
         }
         Spacer(Modifier.width(10.dp))
