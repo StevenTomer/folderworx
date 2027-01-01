@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -404,13 +405,13 @@ private fun PaneView(
                 }
                 Column {
                     if (wide && !hits && folder != null && pane.view.layout == Layout.DETAILS) ColumnTitles(pane)
-                    if (pane.loading || pane.searching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) else Spacer(Modifier.height(2.dp))
+                    if (pane.loading || pane.searching || mouse && pane.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) else Spacer(Modifier.height(2.dp))
                     if (pane.searching && pane.query.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Searching… ${pane.hits.size} found", Modifier.weight(1f).padding(start = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton({ pane.stopSearch() }) { Text("Stop") }
                     }
                     pane.searchNote?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall) }
-                    PullToRefreshBox(pane.refreshing, { pane.pull() }, Modifier.weight(1f)) {
+                    Pullable(pane, !mouse, Modifier.weight(1f)) {
                         when {
                             at == Place.Bin && !hits -> BinList(pane, Modifier.fillMaxSize())
                             pane.error != null && !hits -> {
@@ -493,6 +494,11 @@ private fun Breadcrumbs(model: BrowserModel, prefs: Prefs, pane: PaneModel, drop
     }
     LaunchedEffect(pane.place, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
 }
+
+/** Pulling the list down refreshes it. Not with a mouse, whose wheel would pull at it by accident. */
+@Composable
+private fun Pullable(pane: PaneModel, byTouch: Boolean, modifier: Modifier, content: @Composable BoxScope.() -> Unit) =
+    if (byTouch) PullToRefreshBox(pane.refreshing, { pane.pull() }, modifier, content = content) else Box(modifier, content = content)
 
 @Composable
 private fun FilterChips(model: BrowserModel, pane: PaneModel) {

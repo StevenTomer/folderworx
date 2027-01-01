@@ -160,6 +160,26 @@ class ScreenTest {
         dark = false; start(420, 700); shot("narrow")
     }
 
+    /** The wheel once pulled the touch version's refresh button over the list. */
+    @Test fun wheel() {
+        start()
+        repeat(80) { File(home, "Documents/more $it.txt").writeText("x") }
+        ui { model.pane.go(Place.Folder(Location.local(home.path + "/Documents"))) }
+        until("Documents") { text("file 01.txt") != null }
+        // The place in the middle above which the button hung: nothing but the background.
+        fun middle() = ui { val b = org.jetbrains.skia.Bitmap.makeFromImage(scene.render(clock)); (260..380).map { y -> b.getColor(719, y) }.toSet() }
+        fun turn(by: Float, steps: Int) = repeat(steps) {
+            clock += 8_000_000
+            ui { scene.sendPointerEvent(PointerEventType.Scroll, Offset(700f, 400f), scrollDelta = Offset(0f, by), timeMillis = clock / 1_000_000) }
+            frame()
+        }
+        val before = middle()
+        turn(3f, 20); assertTrue("it scrolls", ui { text("file 01.txt") == null })
+        turn(-6f, 40); shot("wheel"); assertTrue("and back", ui { text("file 01.txt") != null })
+        // The row under the pointer is a little darker.
+        assertTrue("nothing hangs over the list", (middle() - before).size <= 1)
+    }
+
     @Test fun boxSelection() {
         start()
         ui { model.pane.go(Place.Folder(Location.local(home.path + "/Documents"))) }
