@@ -10,6 +10,8 @@ data class LanDevice(val name: String, val host: String, val port: Int, val mark
 /** Finds other devices on the same network (by mDNS, as `_folderworx._tcp`), and lets them find this one. */
 interface Lan {
     val isAllowed: Boolean get() = true
+    /** Whether listening all the time costs nothing worth mentioning. */
+    val staysAwake: Boolean get() = false
     fun announce(name: String, port: Int, mark: String): Closeable
     /** [now] gets everything that is there, whenever that changes. */
     fun look(now: (List<LanDevice>) -> Unit): Closeable

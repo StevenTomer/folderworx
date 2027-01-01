@@ -1,5 +1,6 @@
 package org.folderworx.link
 
+import org.folderworx.ops.Transfer
 import org.folderworx.vfs.AccessException
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.ExistsException
@@ -73,7 +74,15 @@ class Host(private val local: FileSystem, private val allowed: (String) -> Boole
         private val number = AtomicInteger()
         private fun handle(id: Int) = open[id] ?: throw IOException("This file is not open any more.")
 
-        fun close() { open.keys.toList().forEach { open.remove(it)?.let { h -> runCatching { synchronized(h) { h.close() } } } } }
+        /** Half copies being written. If the link breaks, the other device can't remove them any more. */
+        private val halves = ConcurrentHashMap<Int, Location>()
+
+        fun close() {
+            open.keys.toList().forEach { id ->
+                open.remove(id)?.let { h -> runCatching { synchronized(h) { h.close() } } }
+                halves.remove(id)?.let { l -> runCatching { local.delete(l, false) } }
+            }
+        }
 
         fun answer(op: Int, i: DataInputStream, part: (ByteArray) -> Unit): ByteArray = when (op) {
             Op.LIST -> {
@@ -94,6 +103,7 @@ class Host(private val local: FileSystem, private val allowed: (String) -> Boole
                 if (mode == CREATE) local.output(l).close()
                 val h = local.open(l, mode != READ)
                 val id = number.incrementAndGet()
+                if (mode == CREATE && Transfer.isPart(l.name)) halves[id] = l
                 open[id] = h
                 bytes { writeInt(id); writeLong(h.size()) }
             }
@@ -115,7 +125,7 @@ class Host(private val local: FileSystem, private val allowed: (String) -> Boole
             Op.SIZE -> handle(i.readInt()).let { h -> bytes { writeLong(synchronized(h) { h.size() }) } }
             Op.CUT -> { val h = handle(i.readInt()); val n = i.readLong(); synchronized(h) { h.truncate(n) }; NOTHING }
             Op.SYNC -> { val h = handle(i.readInt()); synchronized(h) { h.sync() }; NOTHING }
-            Op.CLOSE -> { open.remove(i.readInt())?.let { h -> synchronized(h) { h.close() } }; NOTHING }
+            Op.CLOSE -> { val id = i.readInt(); halves.remove(id); open.remove(id)?.let { h -> synchronized(h) { h.close() } }; NOTHING }
             Op.MKDIR -> { local.mkdir(changeable(i.text())); NOTHING }
             Op.RENAME -> { local.rename(changeable(i.text()), changeable(i.text())); NOTHING }
             Op.DELETE -> { local.delete(changeable(i.text()), i.readBoolean()); NOTHING }

@@ -300,6 +300,7 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
         const val TIME_SLACK = 2000L
 
         fun partName(name: String) = ".$name.fwxpart"
+        fun isPart(name: String) = name.startsWith(".") && name.endsWith(".fwxpart")
 
         /** "photo.jpg" becomes "photo (2).jpg". */
         fun numbered(name: String, n: Int, isDir: Boolean): String {

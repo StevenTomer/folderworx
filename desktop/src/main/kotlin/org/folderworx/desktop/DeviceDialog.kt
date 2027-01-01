@@ -102,8 +102,8 @@ fun DesktopDeviceDialog(model: BrowserModel, radio: LinuxRadio?, close: () -> Un
                     Text("Open this on your other device too: FolderWorX, “Connect a device”. Then click its name here, or tap the name of this PC there.")
                     Text("The other device sees this one as “${links.myName}”.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (looking) "Looking for devices…" else if (near.isEmpty() && here.isEmpty()) "No devices found" else "Nearby devices", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                        if (looking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else if (radio != null) TextButton({ round++ }) { Text("Look again") }
+                        Text(if (looking || radio == null && here.isEmpty()) "Looking for devices…" else if (near.isEmpty() && here.isEmpty()) "No devices found" else "Nearby devices", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        if (looking || radio == null && here.isEmpty()) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else if (radio != null) TextButton({ round++ }) { Text("Look again") }
                     }
                     here.forEach { d -> DeviceRow(d.name, "On this network") { connect(d.name) { links.connect(d) } } }
                     near.forEach { d -> DeviceRow(d.name, "Bluetooth") { connect(d.name) { links.connect(d.address) } } }

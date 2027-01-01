@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
+import java.util.concurrent.LinkedBlockingQueue
 
 /** A device the person has confirmed before. [id] is the fingerprint of its key. */
 data class KnownDevice(val id: String, val name: String, val address: String)
@@ -192,8 +192,8 @@ class Links(
         if (listening && port != null && (_sharing.value || expecting)) {
             if (announced == null) announced = runCatching { l.announce(myName, port, Mark.of(me.id)) }.getOrNull()
         } else { announced?.let { runCatching { it.close() } }; announced = null }
-        if (expecting) {
-            if (looking == null) looking = runCatching { l.look { all -> _nearby.value = all.filter { !Mark.fits(it.mark, me.id) } } }.getOrNull()
+        if (expecting || l.staysAwake && _known.value.isNotEmpty()) {
+            if (looking == null) looking = runCatching { l.look { all -> _nearby.value = likely(all.filter { !Mark.fits(it.mark, me.id) }) } }.getOrNull()
         } else { looking?.let { runCatching { it.close() } }; looking = null; _nearby.value = emptyList() }
     }
 
@@ -295,23 +295,47 @@ class Links(
             s.tcpNoDelay = true
         } catch (e: IOException) {
             runCatching { s.close() }
+            failed += d.mark
             throw IOException("“${d.name}” does not answer. Something, such as a firewall, may be keeping the two devices apart.", e)
         }
         return meet(RadioConnection(s, ""), true, fast = true)
     }
 
-    /** Looks for a confirmed device on the same network, for a moment. */
-    private fun nearby(id: String): LanDevice? {
+    /** Announcements that led nowhere. A device that ended suddenly leaves one behind for a while, next to its new one. */
+    private val failed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private fun likely(all: List<LanDevice>) = all.filter { d -> d.mark !in failed || all.none { it.mark !in failed && it.name == d.name && it.host == d.host } }
+
+    /** Connects to a confirmed device on the same network, trying everything it announced. Null if there is nothing within [patience] ms. */
+    private fun connectNearby(id: String, patience: Long): Peer? {
         val l = lan?.takeIf { it.isAllowed } ?: return null
-        _nearby.value.find { Mark.fits(it.mark, id) }?.let { return it }
-        val found = CompletableFuture<LanDevice>()
-        val search = runCatching { l.look { all -> all.find { Mark.fits(it.mark, id) }?.let(found::complete) } }.getOrNull() ?: return null
-        return try { found.get(2500, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null } finally { work.execute { runCatching { search.close() } } }
+        val tried = HashSet<LanDevice>()
+        var problem: IOException? = null
+        fun attempt(all: List<LanDevice>): Peer? {
+            for (d in all.filter { Mark.fits(it.mark, id) }.sortedBy { it.mark in failed }) {
+                if (!tried.add(d)) continue
+                try { return connect(d) } catch (e: NotExpected) { throw e } catch (e: IOException) { problem = e }
+            }
+            return null
+        }
+        attempt(_nearby.value)?.let { return it }
+        val seen = LinkedBlockingQueue<List<LanDevice>>()
+        val search = runCatching { l.look { seen.add(it) } }.getOrNull()
+        try {
+            val start = System.nanoTime()
+            while (search != null) {
+                // What did not answer may have a successor that is about to show up, but not for long.
+                val left = (if (problem == null) patience else minOf(patience, 2500)) - (System.nanoTime() - start) / 1_000_000
+                attempt(seen.poll(maxOf(left, 0), TimeUnit.MILLISECONDS) ?: break)?.let { return it }
+            }
+        } finally { search?.let { work.execute { runCatching { it.close() } } } }
+        problem?.let { throw it }
+        return null
     }
 
     private fun dial(k: KnownDevice): Peer {
         var first: IOException? = null
-        nearby(k.id)?.let { d -> try { return connect(d) } catch (e: NotExpected) { throw e } catch (e: IOException) { first = e } }
+        // Without Bluetooth to fall back on, this is the only chance.
+try { connectNearby(k.id, if (k.address.isNotEmpty() && radio.exists && radio.isOn) 2500 else 7000)?.let { return it } } catch (e: NotExpected) { throw e } catch (e: IOException) { first = e }
         if (k.address.isNotEmpty() && radio.exists) try { return connect(k.address) } catch (e: IOException) { throw if (first != null) first!! else e }
         throw first ?: IOException("“${k.name}” is not on this network. Open FolderWorX on it, and switch on “Let my devices connect”." + if (radio.exists) " To reach it without a shared network, use “Connect a device” once over Bluetooth." else "")
     }

@@ -116,6 +116,30 @@ class LanLinkTest {
         assertTrue(runCatching { text() }.exceptionOrNull() is NotExpected)
     }
 
+    @Test fun aDeadAnnouncementIsSteppedOver() {
+        val air = Air(); val a = Device(air, "A", emptyList()); val b = Device(air, "B", emptyList())
+        pair(a, b).getOrThrow()
+        a.links.disconnect(b.me.id)
+        // B ended suddenly and came back: its old announcement is still around, and comes first.
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        val old = org.folderworx.link.Mark.of(b.me.id)
+        synchronized(air) { val now = LinkedHashMap(air.there); air.there.clear(); air.there[old] = LanDevice("B", "127.0.0.1", closed, old); air.there.putAll(now) }
+        b.links.setSharing(true)
+        assertTrue(a.links.find(b.me.id).isUp)
+    }
+
+    @Test fun aBrokenCopyLeavesNothingBehind() {
+        val root = tmp.newFolder("b"); val air = Air()
+        val a = Device(air, "PC", emptyList()); val b = Device(air, "Phone", listOf(SharedVolume("Storage", root.path)))
+        pair(a, b).getOrThrow()
+        val part = org.folderworx.ops.Transfer.partName("film.mp4")
+        for (name in listOf(part, "notes.txt")) a.files.output(Links.at(b.me.id, "/Storage/$name")).apply { write(ByteArray(3_000_000)); flush() }
+        assertEquals(setOf(part, "notes.txt"), root.list()!!.toSet())
+        a.links.disconnect(b.me.id)
+        // Only what is known to be half a copy goes.
+        wait("the half copy to go") { Unit.takeIf { root.list()!!.toList() == listOf("notes.txt") } }
+    }
+
     @Test fun bothHaveToConfirm() {
         for ((one, two) in listOf(false to true, true to false)) {
             val air = Air()

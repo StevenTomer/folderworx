@@ -52,6 +52,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
         .register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.GDRIVE, drive)
     val radio = LinuxRadio()
+    private val lan = if (connects) DesktopLan() else null
     private val linkHome = DesktopLinkHome(File(data, "identity"), vault)
     val keepsRunning get() = linkHome.staysOn
     /** "May I leave this Wi-Fi network for a while?" */
@@ -65,7 +66,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     }
     val wifi = LinuxWifi(::askToLeave)
     private fun isPretend(path: String) = Mount.of(path)?.isPretend == true
-    override val links = Links(File(data, "devices.json"), scope, local, { volumes.shared() }, radio, wifi, linkHome, DesktopLan().takeIf { connects }) { !isPretend(it) }
+    override val links = Links(File(data, "devices.json"), scope, local, { volumes.shared() }, radio, wifi, linkHome, lan) { !isPretend(it) }
     override val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     override val archives = ArchiveFileSystem(vfs, File(cache, "unpacked"), LinuxArchives).also { vfs.register(Location.ARCHIVE, it) }
     override val packing = Packing(vfs, archives)
@@ -78,15 +79,15 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     /** The last thing before the app ends: the network goes back to what it was. */
     fun close() { runCatching { wifi.leave() } }
 
-    /** Everything that can wait until the window is there. */
-    fun warmUp() = scope.launch(Dispatchers.IO) {
-        index.load()
-        radio.refresh()
-        wifi.cleanUp()
-        links.resume()
-        SystemLook.refresh()
-        thumbnails.trim()
-        edits.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
-        index.refresh()
+    /** Everything that can wait until the window is there. Nothing waits for anything else, as a missing system service can take half a minute to say so. */
+    fun warmUp() {
+        fun start(what: () -> Unit) = scope.launch(Dispatchers.IO) { runCatching(what) }
+        start { lan?.warmUp(); links.refresh() }
+        start { radio.refresh() }
+        start { wifi.cleanUp() }
+        start { SystemLook.refresh() }
+        start { thumbnails.trim() }
+        start { edits.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() } }
+        start { index.load(); index.refresh() }
     }
 }

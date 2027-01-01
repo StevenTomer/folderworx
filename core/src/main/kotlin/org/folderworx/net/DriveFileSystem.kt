@@ -462,7 +462,7 @@ class DriveFileSystem(private val servers: ServerDirectory, private val temp: ()
 
         /** Google wants to be told what is in a file. While it is on its way, its name has something added. */
         private fun type(name: String): String {
-            val real = if (name.startsWith(".") && name.endsWith(".fwxpart")) name.substring(1).removeSuffix(".fwxpart") else name
+            val real = if (Transfer.isPart(name)) name.substring(1).removeSuffix(".fwxpart") else name
             return java.net.URLConnection.guessContentTypeFromName(real)?.takeIf { it.toMediaTypeOrNull() != null && !it.startsWith(GOOGLE) } ?: "application/octet-stream"
         }
     }

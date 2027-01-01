@@ -6,6 +6,8 @@ import java.io.Closeable
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceEvent
@@ -14,40 +16,49 @@ import javax.jmdns.ServiceListener
 
 /** Other devices on the same network, by mDNS on every network that this computer is on. */
 class DesktopLan : Lan {
+    override val staysAwake get() = true
     private val type = "${Lan.TYPE}.local."
     private val work = Executors.newCachedThreadPool { Thread(it, "mdns").apply { isDaemon = true } }
 
-    /** Starting and ending can take seconds, so each has its own thread. */
-    private fun everywhere(use: (JmDNS) -> Unit): Closeable {
-        var ended = false
-        val all = ArrayList<JmDNS>()
-        for (a in addresses()) work.execute {
-            val j = runCatching { JmDNS.create(a, "folderworx-${a.hashCode().toUInt()}") }.getOrNull() ?: return@execute
-            val keep = synchronized(all) { if (!ended) all += j; !ended }
-            if (keep) runCatching { use(j) } else j.close()
-        }
-        return Closeable { synchronized(all) { ended = true; all.toList() }.forEach { j -> work.execute { runCatching { j.unregisterAllServices(); j.close() } } } }
+    /** Starting one takes seconds, so they are kept. Networks come and go, so each use looks which there are now. */
+    private val kept = HashMap<InetAddress, CompletableFuture<JmDNS>>()
+    private fun all(): List<CompletableFuture<JmDNS>> = synchronized(kept) {
+        val now = addresses()
+        kept.keys.filter { it !in now }.forEach { a -> kept.remove(a)?.thenAccept { j -> work.execute { runCatching { j.close() } } } }
+        now.map { a -> kept.getOrPut(a) { CompletableFuture.supplyAsync({ JmDNS.create(a, "folderworx-${a.hashCode().toUInt()}") }, work) } }
     }
 
-    override fun announce(name: String, port: Int, mark: String): Closeable =
-        everywhere { it.registerService(ServiceInfo.create(type, "FolderWorX-${mark.take(8)}", port, 0, 0, mapOf("n" to name.take(60), "m" to mark))) }
+    fun warmUp() { all() }
+
+    private fun everywhere(begin: (JmDNS) -> Unit, end: (JmDNS) -> Unit): Closeable {
+        var ended = false
+        val used = all()
+        for (f in used) f.thenAcceptAsync({ j -> synchronized(used) { if (!ended) runCatching { begin(j) } } }, work)
+        return Closeable { for (f in used) f.thenAcceptAsync({ j -> synchronized(used) { ended = true; runCatching { end(j) } } }, work) }
+    }
+
+    override fun announce(name: String, port: Int, mark: String): Closeable {
+        val each = ConcurrentHashMap<JmDNS, ServiceInfo>()
+        return everywhere({ j -> j.registerService(ServiceInfo.create(type, "FolderWorX-${mark.take(8)}", port, 0, 0, mapOf("n" to name.take(60), "m" to mark)).also { each[j] = it }) }, { j -> each.remove(j)?.let(j::unregisterService) })
+    }
 
     override fun look(now: (List<LanDevice>) -> Unit): Closeable {
         val there = LinkedHashMap<String, LanDevice>()
         fun tell() = now(synchronized(there) { there.values.toList() })
-        return everywhere { j ->
-            j.addServiceListener(type, object : ServiceListener {
-                override fun serviceAdded(e: ServiceEvent) { work.execute { runCatching { e.dns.requestServiceInfo(e.type, e.name, true) } } }
-                override fun serviceRemoved(e: ServiceEvent) { synchronized(there) { there.remove(e.name) }; tell() }
-                override fun serviceResolved(e: ServiceEvent) {
-                    val host = e.info.inet4Addresses.firstOrNull()?.hostAddress ?: return
-                    val name = e.info.getPropertyString("n").orEmpty().filter { !it.isISOControl() }.take(60)
-                    if (name.isBlank()) return
-                    synchronized(there) { there[e.name] = LanDevice(name, host, e.info.port, e.info.getPropertyString("m").orEmpty()) }
-                    tell()
-                }
-            })
+        fun take(key: String, i: ServiceInfo) {
+            val host = i.inet4Addresses.firstOrNull()?.hostAddress ?: return
+            val name = i.getPropertyString("n").orEmpty().filter { !it.isISOControl() }.take(60)
+            if (name.isBlank()) return
+            synchronized(there) { there[key] = LanDevice(name, host, i.port, i.getPropertyString("m").orEmpty()) }
+            tell()
         }
+        val listener = object : ServiceListener {
+            // What JmDNS knows from before is only told to those who ask.
+            override fun serviceAdded(e: ServiceEvent) { work.execute { runCatching { e.dns.getServiceInfo(e.type, e.name, true, 4000)?.let { take(e.name, it) } } } }
+            override fun serviceRemoved(e: ServiceEvent) { synchronized(there) { there.remove(e.name) }; tell() }
+            override fun serviceResolved(e: ServiceEvent) = take(e.name, e.info)
+        }
+        return everywhere({ it.addServiceListener(type, listener) }, { it.removeServiceListener(type, listener) })
     }
 
     companion object {

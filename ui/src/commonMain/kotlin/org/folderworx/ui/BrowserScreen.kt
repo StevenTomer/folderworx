@@ -367,7 +367,8 @@ private fun PaneView(
     val edge = if (active == true) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier
     Column(modifier.then(edge)) {
         Breadcrumbs(model, prefs, pane, drop)
-        if (active != false) FilterChips(model, pane)
+        // With a mouse, nothing may move between the two clicks of a double-click.
+        if (active != false || model.graph.platform.hasMouse) FilterChips(model, pane)
         val folder = pane.folder
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (folder != null) Modifier.dropTarget(folder, drop) else Modifier)) {
             val wide = maxWidth >= 600.dp
