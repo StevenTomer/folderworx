@@ -39,7 +39,8 @@ class DesktopLinkHome(private val file: File, private val vault: Vault) : LinkHo
 
     @Synchronized
     override fun identity(): Identity {
-        if (file.exists()) return read()
+        // Without its key it is lost for good. Other devices then ask for the code once more.
+        if (file.exists()) try { return read() } catch (_: java.security.GeneralSecurityException) {}
         val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val n = X500Name("CN=FolderWorX")
         val c = JcaX509CertificateConverter().getCertificate(

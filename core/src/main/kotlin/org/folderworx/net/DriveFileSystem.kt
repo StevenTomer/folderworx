@@ -278,6 +278,8 @@ class DriveFileSystem(private val servers: ServerDirectory, private val temp: ()
         return EditedCopy(f.length(), f, {}) {}
     }
 
+    override fun canChange(location: Location) = find(location)?.let { !it.isDir && !it.mime.startsWith(GOOGLE) } != false
+
     private fun changeable(l: Location, n: Node) {
         if (n.isDir) throw IOException("“${l.name}” is a folder.")
         if (n.mime.startsWith(GOOGLE)) throw AccessException("“${l.name}” is one of Google’s own documents, which can only be changed in Google’s apps.")

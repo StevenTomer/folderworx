@@ -464,9 +464,10 @@ private fun OperationsDialog(model: BrowserModel, close: () -> Unit) {
                                 TextButton({ runner.cancel(j.id) }) { Text("Cancel") }
                             }
                         } else {
-                            j.failures.take(20).forEach { Text("${it.location.name}: ${it.reason}", style = MaterialTheme.typography.bodySmall) }
+                            j.failures.take(20).forEach { Text(if (it.location.isRoot) it.reason else "${it.location.name}: ${it.reason}", style = MaterialTheme.typography.bodySmall) }
                             if (j.failures.size > 20) Text("and ${j.failures.size - 20} more", style = MaterialTheme.typography.bodySmall)
                             if (j.work is Work.Copy || j.work is Work.Move) TextButton({ runner.retry(j) }) { Text("Try these again") }
+                            if ((j.work as? Work.Custom)?.again == true) TextButton({ runner.retry(j) }) { Text("Try again") }
                         }
                         HorizontalDivider(Modifier.padding(top = 8.dp))
                     }

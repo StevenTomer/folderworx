@@ -109,7 +109,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
     Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         line(Icons.Default.History, "Recent files", Place.Home)
         head("Favorites")
-        if (prefs.favorites.isEmpty()) Text("Tap the star next to a folder’s name to keep it here.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (prefs.favorites.isEmpty()) Text("${model.graph.platform.tap.replaceFirstChar { it.uppercase() }} the star next to a folder’s name to keep it here.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) { close(); model.openFavorite(shell, it) } }
         head(model.graph.platform.deviceTitle)
         rememberVolumes(model).forEach { v ->

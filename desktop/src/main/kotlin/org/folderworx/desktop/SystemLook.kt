@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.folderworx.desktop.dbus.PortalSettings
-import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.types.Variant
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -17,7 +16,7 @@ object SystemLook {
     fun refresh() { dark = portal() ?: kde() ?: gnome() ?: false }
 
     private fun portal(): Boolean? = runCatching {
-        DBusConnectionBuilder.forSessionBus().withShared(false).build().use { c ->
+        sessionBus().use { c ->
             var v: Any? = c.getRemoteObject("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", PortalSettings::class.java).Read("org.freedesktop.appearance", "color-scheme")
             while (v is Variant<*>) v = v.value
             when ((v as? Number)?.toInt()) { 1 -> true; 2 -> false; else -> null }

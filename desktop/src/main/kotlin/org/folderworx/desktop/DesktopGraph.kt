@@ -20,7 +20,10 @@ import org.folderworx.net.FtpFileSystem
 import org.folderworx.net.ServerStore
 import org.folderworx.net.SftpFileSystem
 import org.folderworx.net.SmbFileSystem
+import org.folderworx.ops.Borrowed
+import org.folderworx.ops.Clash
 import org.folderworx.ops.Jobs
+import org.folderworx.ops.Settle
 import org.folderworx.ops.JobsHome
 import org.folderworx.ui.Platform
 import org.folderworx.vfs.Location
@@ -40,7 +43,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val prefs = settings.prefs.stateIn(scope, SharingStarted.Eagerly, null)
     override val volumes = LinuxVolumes(home, mounts)
     private val local = LinuxFileSystem(mounts)
-    private val vault = FileVault(File(data, "key"))
+    private val vault = DesktopVault(if (connects) Keyring() else Keyring { throw java.io.IOException("no") }, File(data, "key"))
     override val servers = ServerStore(data, vault)
     override val sftp = SftpFileSystem(servers)
     override val smb = SmbFileSystem(servers)
@@ -52,7 +55,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
         .register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.GDRIVE, drive)
     val radio: LinuxRadio = LinuxRadio(File(data, "bluetooth")) { address -> links.expecting || links.known.value.any { it.address.equals(address, true) } }
-    private val lan = if (connects) DesktopLan() else null
+    private val lan = if (connects) DesktopLan().also { (platform as? DesktopPlatform)?.lan = it } else null
     private val linkHome = DesktopLinkHome(File(data, "identity"), vault)
     val keepsRunning get() = linkHome.staysOn
     /** "May I leave this Wi-Fi network for a while?" */
@@ -72,6 +75,19 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val packing = Packing(vfs, archives)
     override val trash = XdgTrash(local, trashFolder, mounts)
     override val jobs = Jobs(object : JobsHome { override fun stayOn() {} override fun changed(paths: List<String>) {} }, scope, vfs, trash)
+    /** What to do with changes to a file that somebody else has changed on the server, too. */
+    class SaveQuestion(val clash: Clash) { val answer = java.util.concurrent.CompletableFuture<Settle>() }
+    val saveQuestion = kotlinx.coroutines.flow.MutableStateFlow<SaveQuestion?>(null)
+    /** Not in the cache, as it may hold changes that are nowhere else. */
+    val borrowed = Borrowed(File(data, "open").makePrivateFolder(), vfs, jobs, { File(Folders.own.firstOrNull()?.path ?: home) }, { name, why -> Notice.show("“$name” is not saved on the server yet", "$why Your changes are safe on this computer. Open FolderWorX to try again.") }) { clash ->
+        // One after the other.
+        synchronized(saveQuestion) {
+            val q = SaveQuestion(clash)
+            saveQuestion.value = q
+            try { q.answer.get() } finally { saveQuestion.value = null }
+        }
+    }
+    private val handed = Handed(File(cache, "handed"), vfs, jobs).also { (platform as? DesktopPlatform)?.fetch = it::fetch }
     override val index = HomeIndex(vfs, File(cache, "names"), volumes::roots) { Folders.own.map { it.path } }
     override val thumbnails = DesktopThumbnails(vfs, File(cache, "thumbs")) { it.scheme == Location.PEER && devices.isSlow(it) }
     override val opener = XdgApps()
@@ -83,6 +99,9 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     fun warmUp() {
         fun start(what: () -> Unit) = scope.launch(Dispatchers.IO) { runCatching(what) }
         start { lan?.warmUp(); links.refresh() }
+        start { handed.tidy() }
+        start { vault.isPlain }
+        start { borrowed.load(); while (true) { Thread.sleep(1000); borrowed.look() } }
         start { radio.refresh() }
         start { wifi.cleanUp() }
         start { SystemLook.refresh() }

@@ -31,11 +31,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.folderworx.net.Address
 import org.folderworx.net.ConnectionQuestion
 import org.folderworx.net.Found
@@ -53,9 +57,19 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
     val platform = model.graph.platform
     var server by remember { mutableStateOf(existing ?: Server(UUID.randomUUID().toString(), Location.SMB, "", "")) }
     var port by remember { mutableStateOf(server.port.toString()) }
-    val kept = remember { existing?.let { model.graph.servers.stored(it.id) } }
+    var kept by remember { mutableStateOf<Secrets?>(null) }
+    var plain by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf(kept?.privateKey.orEmpty()) }
+    var key by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        // The password store may have to be unlocked for this, which must not stop everything else.
+        withContext(Dispatchers.IO) { model.graph.servers.vault.isPlain to existing?.let { model.graph.servers.stored(it.id) } }.let { (p, k) ->
+            plain = p
+            kept = k
+            if (key.isEmpty()) key = k?.privateKey.orEmpty()
+            if (p && existing == null) server = server.copy(askPassword = true)
+        }
+    }
     var more by remember { mutableStateOf(existing != null && (existing.domain.isNotEmpty() || existing.start.isNotEmpty())) }
     val net = platform.localNetwork {}
     val allowed = net.allowed
@@ -121,7 +135,8 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
             // Another computer has another identity.
             hostKey = if (existing != null && existing.host == host && existing.port == p) server.hostKey else null,
         )
-        val secrets = Secrets(password.ifEmpty { kept?.password.orEmpty() }, if (ready.useKey) key else "")
+        // What is saved can be out of reach at the moment. Then it must not be replaced by nothing.
+        val secrets = if (existing != null && kept == null && password.isEmpty() && key.isEmpty()) null else Secrets(password.ifEmpty { kept?.password.orEmpty() }, if (ready.useKey) key else "")
         close()
         model.saveServer(ready, secrets)
     }
@@ -181,13 +196,14 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                 if (!server.isGuest) {
                     OutlinedTextField(
                         password, { password = it }, Modifier.fillMaxWidth(), label = { Text(if (server.useKey && sftp) "Passphrase, if the key has one" else "Password") }, singleLine = true,
-                        placeholder = { if (kept != null && kept.password.isNotEmpty()) Text("Unchanged") },
+                        placeholder = { if (kept?.password?.isNotEmpty() == true) Text("Unchanged") },
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
                     Row(Modifier.fillMaxWidth().clickable { server = server.copy(askPassword = !server.askPassword) }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(server.askPassword, { server = server.copy(askPassword = it) })
                         Text("Ask every time instead of saving it")
                     }
+                    if (plain && (!server.askPassword || sftp && server.useKey)) PlainNote()
                 }
                 OutlinedTextField(server.label, { server = server.copy(label = it) }, Modifier.fillMaxWidth(), label = { Text("Name in the list (optional)") }, singleLine = true)
                 if (!more) TextButton({ more = true }) { Text("More options") } else {
@@ -207,12 +223,18 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
     )
 }
 
+/** For computers without a password store. */
+@Composable
+internal fun PlainNote() = Text("This computer has no password store such as GNOME Keyring or KWallet. What is saved lies in a file that only your account can read, but anybody who gets hold of your disk or a backup can read it as well.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+
 /** Settles whatever stands between us and the server. */
 @Composable
 fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Unit, close: () -> Unit) {
     when (q) {
         is PasswordNeeded -> {
             var password by remember(q) { mutableStateOf("") }
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(q) { if (!q.server.isGuest) runCatching { focus.requestFocus() } }
             val go = { close(); model.graph.servers.forThisSession(q.server, password); if (!q.server.askPassword) model.keepPassword(q.server, password); retry() }
             AlertDialog(
                 onDismissRequest = close, title = { Text(q.server.name) },
@@ -221,7 +243,7 @@ fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Un
                         if (q.wrong) Text(q.message!!, color = MaterialTheme.colorScheme.error)
                         if (q.server.isGuest) Text("Guests are not welcome here. Edit the server and enter a user name.")
                         else OutlinedTextField(
-                            password, { password = it }, label = { Text("Password for ${q.server.user}") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                            password, { password = it }, Modifier.focusRequester(focus), label = { Text("Password for ${q.server.user}") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go() }),
                         )
                     }

@@ -39,7 +39,7 @@ suspend fun askWindows(socket: DatagramSocket, found: (Found) -> Unit) {
 /** Home networks have at most 254 addresses here; of a larger one only the part around this device is tried. */
 suspend fun knock(found: (Found) -> Unit) {
     val own = runCatching { NetworkInterface.getNetworkInterfaces().toList() }.getOrDefault(emptyList())
-        .filter { runCatching { it.isUp && !it.isLoopback && !it.isPointToPoint }.getOrDefault(false) }
+        .filter { runCatching { it.isUp && !it.isLoopback && !it.isPointToPoint && !org.folderworx.link.Links.isInner(it.name) }.getOrDefault(false) }
         .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }
     val doors = own.map { it.address }.distinctBy { it.take(3) }.flatMap { a ->
         (1..254).map { n -> InetAddress.getByAddress(byteArrayOf(a[0], a[1], a[2], n.toByte())) }

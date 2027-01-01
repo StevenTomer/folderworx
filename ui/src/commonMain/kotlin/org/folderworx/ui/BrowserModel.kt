@@ -121,10 +121,10 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
                     job.work is Work.Copy -> "Copied" + skipped(job.skipped)
                     job.work is Work.Move -> "Moved" + skipped(job.skipped)
                     job.work is Work.Rename || job.work is Work.Restore -> if (job.undo != null) "Renamed" else "Restored"
-                    job.work is Work.Custom -> "Done"
+                    job.work is Work.Custom -> (job.work as Work.Custom).done
                     else -> "Deleted"
                 }
-                messages.tryEmit(Message(text, job.undo))
+                if (text.isNotEmpty()) messages.tryEmit(Message(text, job.undo))
             }
         }
         viewModelScope.launch {
@@ -416,11 +416,12 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
 
     // Servers
 
-    fun saveServer(server: Server, secrets: Secrets) {
-        graph.servers.save(server, secrets)
-        val old = disconnect(server.id)
+    /** Without [secrets] the saved ones stay as they are. */
+    fun saveServer(server: Server, secrets: Secrets?) {
         viewModelScope.launch {
-            old.join()
+            // The password store may want to be unlocked first, which takes as long as it takes.
+            withContext(Dispatchers.IO) { runCatching { graph.servers.save(server, secrets) } }.onFailure { say(notKept(it)) }
+            disconnect(server.id).join()
             openServer(server)
         }
     }
@@ -466,9 +467,13 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     }
 
     fun keepPassword(server: Server, password: String) {
-        val key = graph.servers.stored(server.id)?.privateKey.orEmpty()
-        graph.servers.find(server.id)?.let { graph.servers.save(it, Secrets(password, key)) }
+        graph.scope.launch(Dispatchers.IO) {
+            val key = graph.servers.stored(server.id)?.privateKey.orEmpty()
+            runCatching { graph.servers.find(server.id)?.let { graph.servers.save(it, Secrets(password, key)) } }.onFailure { say(notKept(it)) }
+        }
     }
+
+    private fun notKept(e: Throwable) = "${e.message} The password is only kept until the app ends."
 
     fun openServer(server: Server) {
         val s = graph.servers.find(server.id) ?: return

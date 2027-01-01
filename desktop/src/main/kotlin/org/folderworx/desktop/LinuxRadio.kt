@@ -17,7 +17,6 @@ import org.folderworx.link.StreamSocket
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.FileDescriptor
 import org.freedesktop.dbus.connections.impl.DBusConnection
-import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.exceptions.DBusExecutionException
 import org.freedesktop.dbus.interfaces.ObjectManager
 import org.freedesktop.dbus.types.UInt16
@@ -197,7 +196,7 @@ class LinuxRadio(
 
     /** BlueZ doesn't tell. These are the programs that bring one: GNOME, KDE, elementary, and Blueman for most others. */
     private fun desktopHasAgent() = runCatching {
-        DBusConnectionBuilder.forSessionBus().withShared(false).build().use { it.names.any { n -> n in AGENTS } }
+        sessionBus().use { it.names.any { n -> n in AGENTS } }
     }.getOrDefault(false)
 
     /** Other devices only find the service while somebody here uses it. */

@@ -2,6 +2,8 @@ package org.folderworx.desktop
 
 import org.folderworx.link.Lan
 import org.folderworx.link.LanDevice
+import org.folderworx.net.Found
+import org.folderworx.vfs.Location
 import java.io.Closeable
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -61,7 +63,24 @@ class DesktopLan : Lan {
         return everywhere({ it.addServiceListener(type, listener) }, { it.removeServiceListener(type, listener) })
     }
 
+    /** Servers that announce themselves. */
+    fun servers(found: (Found) -> Unit): Closeable {
+        val ends = SERVERS.map { (type, scheme) ->
+            val t = "$type.local."
+            fun take(i: ServiceInfo) { i.inet4Addresses.firstOrNull()?.hostAddress?.let { found(Found(scheme, i.name, it, i.port, type != "_webdav._tcp")) } }
+            val listener = object : ServiceListener {
+                override fun serviceAdded(e: ServiceEvent) { work.execute { runCatching { e.dns.getServiceInfo(e.type, e.name, true, 4000)?.let(::take) } } }
+                override fun serviceRemoved(e: ServiceEvent) {}
+                override fun serviceResolved(e: ServiceEvent) = take(e.info)
+            }
+            everywhere({ it.addServiceListener(t, listener) }, { it.removeServiceListener(t, listener) })
+        }
+        return Closeable { ends.forEach { it.close() } }
+    }
+
     companion object {
+        private val SERVERS = listOf("_smb._tcp" to Location.SMB, "_sftp-ssh._tcp" to Location.SFTP, "_ssh._tcp" to Location.SFTP, "_ftp._tcp" to Location.FTP, "_webdav._tcp" to Location.DAV, "_webdavs._tcp" to Location.DAV)
+
         /** Networks that only exist inside this computer, for containers and virtual machines. */
         fun addresses(): List<InetAddress> = runCatching {
             NetworkInterface.getNetworkInterfaces().toList().filter { i -> i.isUp && !i.isLoopback && !i.isPointToPoint && i.supportsMulticast() && !org.folderworx.link.Links.isInner(i.name) }

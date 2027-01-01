@@ -31,6 +31,9 @@ interface Platform {
     /** What only this version of the app is built on. */
     val libraries: List<Library>
 
+    /** Whether the network still works while another app is in front. */
+    val networkWhileHidden: Boolean get() = false
+
     /** "tap" or "click", for messages. */
     val tap: String get() = "tap"
     /** Files are mostly clicked, not touched: one click selects, two open, and the right button shows a menu. */

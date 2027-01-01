@@ -14,6 +14,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +27,12 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.folderworx.ops.Settle
 import org.folderworx.ui.BrowserModel
 import org.folderworx.ui.BrowserScreen
 import org.folderworx.ui.FolderWorXTheme
@@ -44,7 +48,7 @@ fun App(graph: DesktopGraph, model: BrowserModel, shell: Shell, start: Location?
     val prefs by graph.prefs.collectAsState()
     val p = prefs ?: return
     remember { model.begin(Mode.Browse, start); true }
-    FolderWorXTheme(graph.platform, p) {
+    CompositionLocalProvider(LocalUriHandler provides Web) { FolderWorXTheme(graph.platform, p) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {
             // The extra buttons on the side of many mice.
             awaitPointerEventScope {
@@ -61,9 +65,34 @@ fun App(graph: DesktopGraph, model: BrowserModel, shell: Shell, start: Location?
             BrowserScreen(model, p, shell)
             val leaving by graph.leaveQuestion.collectAsState()
             leaving?.let { LeaveDialog(graph, it) }
+            val saving by graph.saveQuestion.collectAsState()
+            saving?.let { SaveDialog(it) }
         }
+    } }
+}
+
+/** Opens pages in the person's own browser. Java's way to do that only works on some desktops. */
+private object Web : UriHandler {
+    override fun openUri(uri: String) {
+        require(listOf(listOf("xdg-open"), listOf("gio", "open")).any { c -> DesktopApp.find(c[0]) != null && XdgApps.run(c + uri) }) { "no browser" }
     }
 }
+
+@Composable
+private fun SaveDialog(q: DesktopGraph.SaveQuestion) = AlertDialog(
+    onDismissRequest = {}, title = { Text(if (q.clash.gone) "“${q.clash.name}” is gone from the server" else "“${q.clash.name}” has changed on the server") },
+    text = { Text(if (q.clash.gone) "It was deleted, moved or renamed while you were working on it. You can save your version there again." else "Somebody else has changed it since you opened it. If you replace it, their changes are lost.") },
+    confirmButton = {
+        if (q.clash.gone) TextButton({ q.answer.complete(Settle.REPLACE) }) { Text("Save again") }
+        else TextButton({ q.answer.complete(Settle.KEEP_BOTH) }) { Text("Keep both") }
+    },
+    dismissButton = {
+        Row {
+            TextButton({ q.answer.complete(Settle.LATER) }) { Text("Not now") }
+            if (!q.clash.gone) TextButton({ q.answer.complete(Settle.REPLACE) }) { Text("Replace") }
+        }
+    },
+)
 
 @Composable
 private fun LeaveDialog(graph: DesktopGraph, q: DesktopGraph.LeaveQuestion) {

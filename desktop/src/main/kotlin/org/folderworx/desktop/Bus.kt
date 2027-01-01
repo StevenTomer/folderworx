@@ -12,7 +12,7 @@ internal class Bus {
     private var open: DBusConnection? = null
     @get:Synchronized
     val now: DBusConnection get() = open?.takeIf { it.isConnected } ?: try {
-        DBusConnectionBuilder.forSystemBus().withShared(false).build().also { open = it }
+        connect(DBusConnectionBuilder.forSystemBus()).also { open = it }
     } catch (e: DBusException) {
         throw IOException("The system’s message bus can’t be reached.", e)
     }
@@ -23,3 +23,8 @@ internal class Bus {
 
 internal fun plain(v: Any?): Any? = if (v is Variant<*>) plain(v.value) else v
 internal fun words(e: Throwable) = (e.message ?: e.javaClass.simpleName).take(200)
+
+/** Without a bus, the library would otherwise go on trying for many seconds. */
+private fun connect(b: DBusConnectionBuilder): DBusConnection = b.withShared(false).transportConfig().withTimeout(1000).back().build()
+/** The bus of this person's desktop. */
+internal fun sessionBus(): DBusConnection = connect(DBusConnectionBuilder.forSessionBus())

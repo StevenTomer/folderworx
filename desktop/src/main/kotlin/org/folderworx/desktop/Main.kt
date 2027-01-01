@@ -101,9 +101,11 @@ fun main(arguments: Array<String>) {
         val busy = jobs.any { it.state == JobState.RUNNING || it.state == JobState.WAITING }
         val tray = remember { isTraySupported }
         // Copies that are still running are finished first. Devices can only go on connecting if there is an icon to come back from.
-        fun finish() { shown = false; ending = !(tray && graph.keepsRunning) }
+        fun finish() { graph.borrowed.look(hurry = true); shown = false; ending = !(tray && graph.keepsRunning) }
         if (ending && !busy) LaunchedEffect(Unit) { exitApplication() }
         fun show() { ending = false; shown = true; state.isMinimized = false }
+        // Something was saved in another program, and now there is a question.
+        LaunchedEffect(Unit) { graph.saveQuestion.collect { if (it != null) show() } }
         val shell = remember { DesktopShell(graph, model::say, ::finish) }
         val icon = remember { painterResource() }
         if (tray && (graph.keepsRunning || !shown)) Tray(icon, tooltip = if (busy) "FolderWorX is copying" else "FolderWorX", onAction = ::show) {
@@ -123,6 +125,8 @@ fun main(arguments: Array<String>) {
                     window.requestFocus()
                 }
             }
+            // Whoever has just saved something is looking at that other program.
+            LaunchedEffect(Unit) { graph.saveQuestion.collect { if (it != null) window.toFront() } }
             DisposableEffect(Unit) {
                 window.minimumSize = java.awt.Dimension(360, 300)
                 val l = object : WindowFocusListener {

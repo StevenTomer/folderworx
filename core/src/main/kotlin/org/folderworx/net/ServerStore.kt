@@ -13,10 +13,15 @@ interface Vault {
     /** [tie] has to be the same again for [open], so that sealed secrets can't be swapped around. */
     fun seal(secret: ByteArray, tie: ByteArray): ByteArray
     fun open(sealed: ByteArray, tie: ByteArray): ByteArray
+    /** True if there is nothing better here than a file that only this person can read. May take a moment. */
+    val isPlain: Boolean get() = false
 }
 
+/** The secrets are there, but can't be reached at the moment. */
+class VaultLocked(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
+
 /** The saved servers. Passwords and keys are only stored sealed. */
-class ServerStore(folder: File, private val vault: Vault, private val changed: () -> Unit = {}) : ServerDirectory {
+class ServerStore(folder: File, val vault: Vault, private val changed: () -> Unit = {}) : ServerDirectory {
     private val listFile = File(folder, "servers.json")
     private val secretFile = File(folder, "secrets.json")
     private val _servers = MutableStateFlow(load())
@@ -27,8 +32,9 @@ class ServerStore(folder: File, private val vault: Vault, private val changed: (
 
     override fun find(id: String) = _servers.value.find { it.id == id }
 
-    override fun secrets(server: Server): Secrets? = session[server.id] ?: if (server.askPassword) null else stored(server.id)
+    override fun secrets(server: Server): Secrets? = session[server.id] ?: if (server.askPassword) null else read(server.id)
 
+    /** If the secrets can't be stored, they are still known until the app ends, and the reason is thrown. */
     @Synchronized
     fun save(server: Server, secrets: Secrets?) {
         _servers.value = if (find(server.id) == null) _servers.value + server else _servers.value.map { if (it.id == server.id) server else it }
@@ -39,8 +45,8 @@ class ServerStore(folder: File, private val vault: Vault, private val changed: (
                 // A key still has to be kept; only its passphrase is asked for.
                 store(server.id, if (server.useKey) Secrets(privateKey = secrets.privateKey) else null)
             } else {
+                try { store(server.id, secrets) } catch (e: java.io.IOException) { session[server.id] = secrets; throw e }
                 session.remove(server.id)
-                store(server.id, secrets)
             }
         }
     }
@@ -87,11 +93,17 @@ class ServerStore(folder: File, private val vault: Vault, private val changed: (
 
     private fun box() = runCatching { JSONObject(secretFile.readText()) }.getOrDefault(JSONObject())
 
-    fun stored(id: String): Secrets? {
+    fun stored(id: String): Secrets? = try { read(id) } catch (_: VaultLocked) { null }
+
+    private fun read(id: String): Secrets? {
         val sealed = box().optString(id).ifEmpty { return null }
-        return runCatching {
+        return try {
             JSONObject(String(vault.open(Base64.getDecoder().decode(sealed), id.toByteArray()))).run { Secrets(getString("password"), getString("key")) }
-        }.getOrNull()
+        } catch (e: VaultLocked) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun store(id: String, s: Secrets?) {

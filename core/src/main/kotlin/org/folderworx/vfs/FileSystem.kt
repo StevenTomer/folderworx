@@ -37,6 +37,8 @@ interface FileHandle : Closeable {
 interface FileSystem {
     /** False for archives, which are read-only. */
     val writable: Boolean get() = true
+    /** False for single files that can only be read. */
+    fun canChange(location: Location): Boolean = writable
 
     /** Hands over the folder's contents in batches, so big folders appear at once. */
     fun list(dir: Location, onBatch: (List<Entry>) -> Unit)

@@ -38,7 +38,10 @@ import org.folderworx.vfs.Location
 import java.awt.FileDialog
 import java.awt.datatransfer.StringSelection
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.net.DatagramSocket
+import java.net.NetworkInterface
+import java.net.StandardSocketOptions
 
 /** What goes back when asked to: the one shown last goes first. */
 object BackStack {
@@ -60,6 +63,11 @@ object BackStack {
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark }) : Platform {
+    /** Finds what announces itself on the network. */
+    var lan: DesktopLan? = null
+    /** Brings files here that other programs are to get. */
+    var fetch: ((List<Location>) -> CompletableFuture<List<File>>)? = null
+
     override val name get() = "Linux"
     override val version get() = VERSION
     override val deviceIcon get() = Icons.Default.Computer
@@ -82,14 +90,15 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
     @Composable override fun BackHandler(enabled: Boolean, back: () -> Unit) = BackStack.Handler(enabled, back)
 
     override fun clip(text: String) = ClipEntry(StringSelection(text))
-    override fun offer(files: Clipboard?) = SystemClipboard.offer(files)
+    override val networkWhileHidden get() = true
+    override fun offer(files: Clipboard?) = SystemClipboard.offer(files, fetch)
     override fun offered() = SystemClipboard.files()
     override fun watch(path: String, changed: () -> Unit) = Watch.start(path, changed)
 
     @Composable override fun filePicker(limit: Int, picked: (ByteArray) -> Unit): () -> Unit {
         val done by rememberUpdatedState(picked)
         return {
-            val d = FileDialog(null as java.awt.Frame?, "Choose a file", FileDialog.LOAD)
+            val d = FileDialog(java.awt.Frame.getFrames().firstOrNull { it.isShowing }, "Choose a file", FileDialog.LOAD)
             d.directory = Folders.own.firstOrNull()?.path ?: Folders.home
             d.isVisible = true
             d.files.firstOrNull()?.let { f -> done(runCatching { f.inputStream().use { it.readAtMost(limit) } }.getOrDefault(ByteArray(0))) }
@@ -99,10 +108,14 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
     @Composable override fun localNetwork(answered: () -> Unit) = Permission(true) {}
 
     override fun discover(): Flow<Found?> = callbackFlow {
-        val socket = runCatching { DatagramSocket().apply { soTimeout = 1000 } }.getOrNull()
-        if (socket != null) launch(Dispatchers.IO) { askWindows(socket) { trySend(it) } }
+        val announced = lan?.servers { trySend(it) }
+        // A question to everybody only goes out on one network, so each gets its own.
+        val sockets = DesktopLan.addresses().mapNotNull { a ->
+            runCatching { DatagramSocket(0, a).apply { soTimeout = 1000; NetworkInterface.getByInetAddress(a)?.let { setOption(StandardSocketOptions.IP_MULTICAST_IF, it) } } }.getOrNull()
+        }
+        for (s in sockets) launch(Dispatchers.IO) { askWindows(s) { trySend(it) } }
         launch(Dispatchers.IO) { knock { trySend(it) }; trySend(null) }
-        awaitClose { socket?.close() }
+        awaitClose { announced?.close(); sockets.forEach { it.close() } }
     }
 
     override fun drives() = emptyList<Location>()
@@ -121,7 +134,7 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
         if (l.isEmpty()) return@dragAndDropSource null
         carried = DraggedFiles(l.map { it.location })
         // Other programs get local files. They can only copy, so nothing disappears by accident.
-        val t = FilesTransfer(l.filter { it.location.isLocal }.map { File(it.location.path) }, false)
+        val t = FilesTransfer.of(Clipboard(l.map { it.location }, false), fetch)
         DragAndDropTransferData(DragAndDropTransferable(t), listOf(DragAndDropTransferAction.Copy), onTransferCompleted = { carried = null })
     }
     override fun dragged(event: DragAndDropEvent) = carried
@@ -135,9 +148,20 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
 class DesktopShell(private val graph: DesktopGraph, private val say: (String) -> Unit, private val end: () -> Unit) : Shell {
     override fun openText(l: Location) {
         val app = graph.opener.textEditor()
-        if (app == null || !graph.opener.start(app, l.path)) say("There is no text editor on this computer.")
+        if (app == null) return say("There is no text editor on this computer.")
+        // What is there now, as the list may be older.
+        graph.scope.launch(Dispatchers.IO) { start(Entry(l, false), app) { say("The text editor did not start.") } }
     }
-    override fun open(e: Entry, app: String): Boolean = e.location.isLocal && graph.opener.start(app, e.location.path)
+    override fun open(e: Entry, app: String) = start(e, app) { say("The program did not start.") }
+
+    /** Other programs only know files on this computer, so they get a copy of all others. */
+    private fun start(e: Entry, app: String, failed: () -> Unit): Boolean {
+        if (e.location.isLocal) return graph.opener.start(app, e.location.path).also { if (!it) failed() }
+        if (graph.opener.app(app) == null) return false
+        graph.borrowed.open(e) { if (!graph.opener.start(app, it.path)) failed() }
+        return true
+    }
+
     override fun share(entries: List<Entry>) {}
     override fun accept(event: DragAndDropEvent): (() -> List<Location>)? = FilesTransfer.read(event.awtTransferable)?.let { c -> { c.items } }
     override fun finish() = end()

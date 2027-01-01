@@ -13,7 +13,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.folderworx.ui.Clipboard
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -143,10 +147,26 @@ class LinuxTest {
 
     @Test fun filesFromOtherPrograms() {
         val f = File("/tmp/a b.txt")
-        val c = FilesTransfer.read(FilesTransfer(listOf(f), true))!!
+        val own = FilesTransfer.of(Clipboard(listOf(Location.local(f.path)), true), null)
+        assertEquals(own.original, FilesTransfer.read(own))
+        // As another program sees it.
+        val c = FilesTransfer.read(object : Transferable by own {})!!
         assertEquals(listOf(Location.local(f.path)), c.items)
         assertTrue(c.cut)
         assertNull(FilesTransfer.read(java.awt.datatransfer.StringSelection("hello")))
+    }
+
+    @Test fun serverFilesAreOnlyFetchedWhenWanted() {
+        val far = listOf(Location(Location.SFTP, "s", "/x/a b.txt"))
+        var asked = 0
+        val own = FilesTransfer.of(Clipboard(far, true)) { asked++; assertEquals(far, it); CompletableFuture.completedFuture(listOf(File("/tmp/a b.txt"))) }
+        // Within the app it stays what it is.
+        assertEquals(Clipboard(far, true), FilesTransfer.read(own))
+        assertEquals("sftp://s/x/a b.txt", own.getTransferData(DataFlavor.stringFlavor))
+        assertEquals(0, asked)
+        val c = FilesTransfer.read(object : Transferable by own {})!!
+        assertEquals(Clipboard(listOf(Location.local("/tmp/a b.txt")), false), c)
+        assertEquals(1, asked)
     }
 
     @Test fun copiesKeepProgramsAndLinks() {

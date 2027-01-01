@@ -30,7 +30,8 @@ sealed interface Work {
     data class Restore(val items: List<Trashed>) : Work
     data class Rename(val steps: List<Moved>) : Work
     /** Anything else that takes a while: extracting, making an archive, syncing. */
-    class Custom(val title: String, val touches: List<Location>, val run: (Control) -> Outcome) : Work
+    /** [aside]: does not wait for other work. [done]: what is said when it went well, if anything. [again]: can simply be tried again. */
+    class Custom(val title: String, val touches: List<Location>, val aside: Boolean = false, val done: String = "Done", val again: Boolean = false, val run: (Control) -> Outcome) : Work
 }
 
 data class Job(
@@ -76,6 +77,7 @@ class Jobs(private val system: JobsHome, private val scope: CoroutineScope, priv
 
     private val ids = AtomicInteger()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "file work") }
+    private val aside = Executors.newCachedThreadPool { Thread(it, "small file work").apply { isDaemon = true } }
     private val lock = ReentrantLock()
     private val wake = lock.newCondition()
     private val paused = HashSet<Int>()
@@ -86,7 +88,7 @@ class Jobs(private val system: JobsHome, private val scope: CoroutineScope, priv
     fun start(work: Work): Int {
         val id = ids.incrementAndGet()
         _jobs.update { it + Job(id, work, title(work)) }
-        worker.execute { run(id, work) }
+        (if (work is Work.Custom && work.aside) aside else worker).execute { run(id, work) }
         // Most work is over at once. Only what lasts needs a notification.
         scope.launch {
             delay(700)
@@ -134,6 +136,8 @@ class Jobs(private val system: JobsHome, private val scope: CoroutineScope, priv
     }
 
     fun pauseAll(reason: String) = _jobs.value.filter { it.active }.forEach { pause(it.id, reason) }
+    /** Takes a finished one off the list. */
+    fun clear(id: Int) = _jobs.update { l -> l.filter { it.id != id || it.active } }
     fun clearFinished() = _jobs.update { l -> l.filter { it.active } }
 
     fun retry(job: Job) {
