@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.folderworx.link.CodeQuestion
 import org.folderworx.link.LinkPermissions
 import java.io.IOException
 
@@ -72,7 +71,7 @@ private fun near(d: BluetoothDevice): Near? {
 /** Open on both devices, they find each other. */
 @SuppressLint("MissingPermission")
 @Composable
-fun DeviceDialog(model: BrowserModel, close: () -> Unit) {
+fun AndroidDeviceDialog(model: BrowserModel, close: () -> Unit) {
     val context = LocalContext.current
     val links = model.graph.links
     val scope = rememberCoroutineScope()
@@ -186,22 +185,5 @@ fun DeviceDialog(model: BrowserModel, close: () -> Unit) {
         },
         confirmButton = { if (links.hasBluetooth && (!ready || !usable)) TextButton({ ask.launch(LinkPermissions.needed()) }) { Text("Continue") } },
         dismissButton = { TextButton(close) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun CodeDialog(q: CodeQuestion) {
-    var waiting by remember(q) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = {}, title = { Text("Connect to “${q.name}”?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Check that both devices show this code:")
-                Text(q.code, Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
-                Text(if (waiting) "Waiting for the other device…" else "Each device can then open, change and delete the files of the other. You only do this once.", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton({ waiting = true; q.answer.complete(true) }, enabled = !waiting) { Text("The codes match") } },
-        dismissButton = { TextButton({ q.answer.complete(false) }, enabled = !waiting) { Text("No") } },
     )
 }

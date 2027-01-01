@@ -1,14 +1,5 @@
 package org.folderworx.ui
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Point
-import android.text.TextPaint
-import android.text.TextUtils
-import android.view.View
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -71,15 +62,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -93,8 +81,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.folderworx.AppGraph
 import org.folderworx.data.Layout
-import org.folderworx.integration.FileProvider
-import org.folderworx.integration.Mime
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
@@ -147,7 +133,7 @@ fun FileList(
     val currentRows by rememberUpdatedState(rows)
     val select by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
-    val view = LocalView.current
+    val drag = LocalGraph.current.platform.dragStarter()
 
     Box(modifier) {
         LazyVerticalGrid(
@@ -200,7 +186,7 @@ fun FileList(
                                     // A long press selects. Keep moving and the selection comes along.
                                     val now = if (e.location in currentSelection) currentSelection else currentSelection + e.location
                                     select(now)
-                                    startDrag(view, files.filter { it.location in now })
+                                    drag(files.filter { it.location in now })
                                 },
                             ) { if (selecting) onSelect(if (chosen) selection - e.location else selection + e.location) else onOpen(e) }
                             .then(if (e.isDir) Modifier.dropTarget(e.location, onDrop) else Modifier)
@@ -218,43 +204,13 @@ fun FileList(
     }
 }
 
-private fun startDrag(view: View, entries: List<Entry>) {
-    if (entries.isEmpty()) return
-    val files = entries.filter { !it.isDir }
-    val clip = if (files.isEmpty()) ClipData.newPlainText("Folders", entries.joinToString("\n") { it.location.path })
-    else ClipData(ClipDescription("Files", files.map { Mime.of(it.location.name) }.distinct().toTypedArray()), ClipData.Item(FileProvider.uriFor(files[0].location))).apply {
-        // Android limits how much a drag can carry.
-        files.drop(1).take(200).forEach { addItem(ClipData.Item(FileProvider.uriFor(it.location))) }
-    }
-    val shadow = DragLabel(view, entries.singleOrNull()?.name ?: items(entries.size))
-    view.startDragAndDrop(clip, shadow, DraggedFiles(entries.map { it.location }), View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ)
-}
-
-/** What follows the finger: the file's name, or how many there are. It floats above the fingertip. */
-private class DragLabel(view: View, text: String) : View.DragShadowBuilder(view) {
-    private val d = view.resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 15 * d; color = Color.WHITE }
-    private val label = TextUtils.ellipsize(text, TextPaint(paint), 220 * d, TextUtils.TruncateAt.MIDDLE).toString()
-    private val width = paint.measureText(label) + 28 * d
-
-    override fun onProvideShadowMetrics(size: Point, touch: Point) {
-        size.set(width.toInt(), (40 * d).toInt())
-        touch.set(size.x / 2, (64 * d).toInt())
-    }
-
-    override fun onDrawShadow(canvas: Canvas) {
-        val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEE2A4D7E.toInt() }
-        canvas.drawRoundRect(0f, 0f, width, 40 * d, 12 * d, 12 * d, back)
-        canvas.drawText(label, 14 * d, 25.5f * d, paint)
-    }
-}
-
 /** Accepts files dragged from this app or another one, and lights up while they hover. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.dropTarget(to: Location, onDrop: (DragAndDropEvent, Location) -> Boolean): Modifier {
     var over by remember { mutableStateOf(false) }
     val drop by rememberUpdatedState(onDrop)
+    val platform = LocalGraph.current.platform
     val target = remember(to) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) { over = true }
@@ -264,7 +220,7 @@ fun Modifier.dropTarget(to: Location, onDrop: (DragAndDropEvent, Location) -> Bo
         }
     }
     return dragAndDropTarget({ e ->
-        val own = e.toAndroidDragEvent().localState as? DraggedFiles
+        val own = platform.dragged(e)
         own == null || own.locations.none { it == to || it.contains(to) }
     }, target).then(if (over) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = .25f)) else Modifier)
 }
@@ -288,7 +244,7 @@ fun FileIcon(e: Entry, size: Dp, modifier: Modifier = Modifier) {
         val p = picture
         if (p != null) {
             Image(
-                p.asImageBitmap(), null, contentScale = if (kind == FileKind.APK) ContentScale.Fit else ContentScale.Crop,
+                p, null, contentScale = if (kind == FileKind.APK) ContentScale.Fit else ContentScale.Crop,
                 // Pages are recognized by their top, pictures by their middle.
                 alignment = if (kind == FileKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(size / 10)).then(

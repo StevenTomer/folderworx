@@ -80,7 +80,7 @@ private fun iconFor(l: Location): ImageVector = if (isFileName(l)) Icons.AutoMir
 private fun isFileName(l: Location) = l.scheme != Location.ARCHIVE && org.folderworx.vfs.FileKind.of(l.name).let { it != org.folderworx.vfs.FileKind.OTHER && it != org.folderworx.vfs.FileKind.FOLDER }
 
 @Composable
-fun Sidebar(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, drop: (DragAndDropEvent, Location) -> Boolean, onSettings: () -> Unit, close: () -> Unit) {
+fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropEvent, Location) -> Boolean, onSettings: () -> Unit, close: () -> Unit) {
     val here = model.pane.place
     fun go(p: Place) { model.pane.go(p); close() }
 
@@ -110,20 +110,20 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, d
         line(Icons.Default.History, "Recent files", Place.Home)
         head("Favorites")
         if (prefs.favorites.isEmpty()) Text("Tap the star next to a folder’s name to keep it here.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) { close(); model.openFavorite(activity, it) } }
+        prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) { close(); model.openFavorite(shell, it) } }
         head("Device")
         rememberVolumes(model).forEach { v ->
-            line(if (v.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
+            line(if (v.removable) Icons.Default.SdCard else model.graph.platform.deviceIcon, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
         }
-        model.drives().forEach { d ->
+        model.graph.platform.drives().forEach { d ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { line(Icons.Default.Usb, nameOf(d, model), Place.Folder(d)) }
                 IconButton({ model.removeDrive(d) }) { Icon(Icons.Default.Close, "Forget this drive", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
-        val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { it?.let(model::addDrive) }
-        line(Icons.Default.Usb, "Add a USB drive", null) { close(); pick.launch(null) }
-        line(Icons.Default.PieChart, "Storage used", null) { close(); model.usageAt = model.graph.volumes.volumeOf(model.pane.folder ?: org.folderworx.data.Volumes.internal)?.location ?: org.folderworx.data.Volumes.internal }
+        val pick = model.graph.platform.drivePicker { l -> if (l == null) model.say("Only drives connected to this device can be added here.") else model.pane.go(Place.Folder(l)) }
+        if (pick != null) line(Icons.Default.Usb, "Add a USB drive", null) { close(); pick() }
+        line(Icons.Default.PieChart, "Storage used", null) { close(); model.usageAt = model.graph.volumes.volumeOf(model.pane.folder ?: model.graph.volumes.internal)?.location ?: model.graph.volumes.internal }
         line(Icons.Default.Delete, "Trash", Place.Bin)
         val links = model.graph.links
         if (links.hasBluetooth) {
@@ -165,10 +165,10 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, d
 
 /** Top of the start screen: one tap to any favorite or storage, unless the sidebar is already showing them. */
 @Composable
-fun HomeHeader(model: BrowserModel, prefs: Prefs, activity: android.app.Activity, shortcuts: Boolean) {
+fun HomeHeader(model: BrowserModel, prefs: Prefs, shell: Shell, shortcuts: Boolean) {
     @Composable
     fun card(icon: ImageVector, text: String, l: Location, volume: Volume? = null) = Surface(
-        onClick = { if (volume != null) model.pane.go(Place.Folder(l)) else model.openFavorite(activity, l) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+        onClick = { if (volume != null) model.pane.go(Place.Folder(l)) else model.openFavorite(shell, l) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = kindColor(org.folderworx.vfs.FileKind.FOLDER, LocalDark.current))
@@ -188,7 +188,7 @@ fun HomeHeader(model: BrowserModel, prefs: Prefs, activity: android.app.Activity
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             prefs.favorites.forEach { card(iconFor(it), nameOf(it, model), it) }
-            rememberVolumes(model).forEach { card(if (it.removable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, it.name, it.location, it) }
+            rememberVolumes(model).forEach { card(if (it.removable) Icons.Default.SdCard else model.graph.platform.deviceIcon, it.name, it.location, it) }
         }
         SectionTitle(if (model.pane.recent.isEmpty() && !model.pane.loading) "No recent files" else "Recent files")
     }

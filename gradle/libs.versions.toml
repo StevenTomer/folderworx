@@ -22,6 +22,9 @@ chardet = "2.5.2"
 slf4j = "2.0.18"
 jna = "5.19.1"
 dbus = "5.2.2"
+composeMp = "1.13.0"
+iconsMp = "1.7.3"
+lifecycleMp = "2.11.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -29,6 +32,7 @@ androidx-activity-compose = { module = "androidx.activity:activity-compose", ver
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+androidx-datastore-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
@@ -57,8 +61,19 @@ json = { module = "org.json:json", version = "20250517" }
 jna = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 dbus = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus" }
 dbus-junixsocket = { module = "com.github.hypfvieh:dbus-java-transport-junixsocket", version.ref = "dbus" }
+mp-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMp" }
+mp-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMp" }
+mp-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMp" }
+mp-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeMp" }
+mp-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "iconsMp" }
+mp-lifecycle-runtime = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycleMp" }
+mp-lifecycle-viewmodel = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycleMp" }
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 
 [plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

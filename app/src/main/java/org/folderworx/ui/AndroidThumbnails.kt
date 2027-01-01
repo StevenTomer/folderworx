@@ -9,6 +9,7 @@ import android.media.ThumbnailUtils
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,7 @@ import java.security.MessageDigest
 import java.util.Collections
 
 /** Small pictures of files, kept in memory and on disk. */
-class Thumbnails(private val context: Context, private val vfs: Vfs, private val slow: (Location) -> Boolean) {
+class AndroidThumbnails(private val context: Context, private val vfs: Vfs, private val slow: (Location) -> Boolean) : Thumbnails {
     private val memory = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
@@ -33,7 +34,7 @@ class Thumbnails(private val context: Context, private val vfs: Vfs, private val
     private val networkWork = Semaphore(1)
     private val folder = File(context.cacheDir, "thumbs").apply { mkdirs() }
 
-    fun possible(e: Entry): Boolean {
+    override fun possible(e: Entry): Boolean {
         if (e.isDir) return false
         val kind = FileKind.of(e)
         return if (e.location.isLocal) {
@@ -42,9 +43,10 @@ class Thumbnails(private val context: Context, private val vfs: Vfs, private val
     }
 
     private fun key(e: Entry, px: Int) = "$px ${e.modified} ${e.size} ${e.location}"
-    fun cached(e: Entry, px: Int): Bitmap? = memory[key(e, px)]
+    override fun cached(e: Entry, px: Int) = memory[key(e, px)]?.asImageBitmap()
+    override suspend fun load(e: Entry, px: Int) = picture(e, px)?.asImageBitmap()
 
-    suspend fun load(e: Entry, px: Int): Bitmap? {
+    private suspend fun picture(e: Entry, px: Int): Bitmap? {
         val key = key(e, px)
         memory[key]?.let { return it }
         if (key in hopeless) return null

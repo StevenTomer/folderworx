@@ -88,7 +88,7 @@ class TransferService : Service() {
         if (job == null) return b.build()
         val p = job.progress
         b.setContentText(job.pauseReason ?: if (p.totalBytes > 0) "${formatSize(p.bytes)} of ${formatSize(p.totalBytes)}" else p.current)
-        b.setProgress(1000, fraction(p), p.totalBytes == 0L && p.totalFiles == 0)
+        b.setProgress(1000, p.fraction, p.totalBytes == 0L && p.totalFiles == 0)
         b.addAction(if (job.state == JobState.PAUSED) action("Resume", RESUME, 1) else action("Pause", PAUSE, 2))
         b.addAction(action("Cancel", CANCEL, 3))
         return b.build()
@@ -100,13 +100,6 @@ class TransferService : Service() {
         private const val PAUSE = "pause"
         private const val RESUME = "resume"
         private const val CANCEL = "cancel"
-
-        /** Out of 1000. */
-        fun fraction(p: Progress): Int = when {
-            p.totalBytes > 0 -> (p.bytes * 1000 / p.totalBytes).toInt().coerceIn(0, 1000)
-            p.totalFiles > 0 -> p.files * 1000 / p.totalFiles
-            else -> 0
-        }
 
         /** Android refuses this from the background. The work then simply runs without a notification. */
         @SuppressLint("ImplicitSamInstance")

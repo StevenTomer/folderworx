@@ -1,10 +1,10 @@
 package org.folderworx.data
 
-import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.folderworx.vfs.Location
@@ -13,10 +13,8 @@ import org.folderworx.vfs.SortBy
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Context.store by preferencesDataStore("settings")
-
 enum class Layout(val label: String) { DETAILS("Details"), COMPACT("Compact list"), GRID("Thumbnails") }
-enum class ThemeChoice(val label: String) { SYSTEM("Same as Android"), LIGHT("Light"), DARK("Dark") }
+enum class ThemeChoice(val label: String) { SYSTEM("Same as the system"), LIGHT("Light"), DARK("Dark") }
 
 data class FolderView(val layout: Layout = Layout.DETAILS, val sort: Sort = Sort()) {
     fun encode() = "${layout.name},${sort.by.name},${sort.ascending}"
@@ -50,7 +48,7 @@ data class Prefs(
 
 const val BUILT_IN = "built-in"
 
-class Settings(private val context: Context) {
+class Settings(private val store: DataStore<Preferences>, private val defaultFavorites: () -> List<Location>) {
     private object K {
         val welcome = booleanPreferencesKey("welcome_done")
         val hidden = booleanPreferencesKey("show_hidden")
@@ -64,7 +62,7 @@ class Settings(private val context: Context) {
         val defaultView = stringPreferencesKey("default_view")
     }
 
-    val prefs: Flow<Prefs> = context.store.data.map { p ->
+    val prefs: Flow<Prefs> = store.data.map { p ->
         Prefs(
             welcomeDone = p[K.welcome] ?: false,
             showHidden = p[K.hidden] ?: false,
@@ -79,35 +77,33 @@ class Settings(private val context: Context) {
         )
     }
 
-    private fun defaultFavorites() = listOf("Download", "Documents", "DCIM", "Pictures", "Music").map { Volumes.internal.child(it) }
-
-    suspend fun setWelcomeDone() = context.store.edit { it[K.welcome] = true }
-    suspend fun setShowHidden(on: Boolean) = context.store.edit { it[K.hidden] = on }
-    suspend fun setTheme(t: ThemeChoice) = context.store.edit { it[K.theme] = t.name }
-    suspend fun setDynamicColor(on: Boolean) = context.store.edit { it[K.dynamic] = on }
-    suspend fun setStartFolder(l: Location?) = context.store.edit { if (l == null) it.remove(K.start) else it[K.start] = l.toString() }
-    suspend fun setFavorites(list: List<Location>) = context.store.edit { p ->
+    suspend fun setWelcomeDone() = store.edit { it[K.welcome] = true }
+    suspend fun setShowHidden(on: Boolean) = store.edit { it[K.hidden] = on }
+    suspend fun setTheme(t: ThemeChoice) = store.edit { it[K.theme] = t.name }
+    suspend fun setDynamicColor(on: Boolean) = store.edit { it[K.dynamic] = on }
+    suspend fun setStartFolder(l: Location?) = store.edit { if (l == null) it.remove(K.start) else it[K.start] = l.toString() }
+    suspend fun setFavorites(list: List<Location>) = store.edit { p ->
         p[K.favorites] = JSONArray(list.map { it.toString() }).toString()
     }
 
-    suspend fun addOpened(l: Location) = context.store.edit { p ->
+    suspend fun addOpened(l: Location) = store.edit { p ->
         val rest = p[K.opened]?.let(::decodeOpened).orEmpty().filter { it.location != l }
         val all = (listOf(Opened(l, System.currentTimeMillis())) + rest).take(60)
         p[K.opened] = JSONArray(all.map { "${it.at} ${it.location}" }).toString()
     }
 
-    suspend fun clearOpened() = context.store.edit { it.remove(K.opened) }
+    suspend fun clearOpened() = store.edit { it.remove(K.opened) }
 
-    suspend fun setOpenWith(extension: String, app: String?) = context.store.edit { p ->
+    suspend fun setOpenWith(extension: String, app: String?) = store.edit { p ->
         val m = p[K.openWith]?.let(::pairs).orEmpty().toMutableMap()
         if (app == null) m.remove(extension) else m[extension] = app
         p[K.openWith] = JSONObject(m as Map<*, *>).toString()
     }
 
-    suspend fun clearOpenWith() = context.store.edit { it.remove(K.openWith) }
+    suspend fun clearOpenWith() = store.edit { it.remove(K.openWith) }
 
     /** Remembers the view of one folder. The oldest are forgotten after 500. */
-    suspend fun setView(l: Location, view: FolderView) = context.store.edit { p ->
+    suspend fun setView(l: Location, view: FolderView) = store.edit { p ->
         val m = LinkedHashMap(p[K.views]?.let(::pairs).orEmpty())
         m.remove(l.toString())
         m[l.toString()] = view.encode()
@@ -116,7 +112,7 @@ class Settings(private val context: Context) {
     }
 
     /** One view for every folder. */
-    suspend fun setViewEverywhere(view: FolderView) = context.store.edit {
+    suspend fun setViewEverywhere(view: FolderView) = store.edit {
         it.remove(K.views)
         it[K.defaultView] = view.encode()
     }

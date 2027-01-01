@@ -1,11 +1,5 @@
 package org.folderworx.ui
 
-import android.app.Activity
-import android.content.Context
-import android.net.Uri
-import android.os.storage.StorageManager
-import android.provider.DocumentsContract
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +52,6 @@ import org.folderworx.compare.Compared
 import org.folderworx.compare.Difference
 import org.folderworx.compare.SyncPlan
 import org.folderworx.data.Prefs
-import org.folderworx.integration.pinFolder
 import org.folderworx.ops.Control
 import org.folderworx.ops.Progress
 import org.folderworx.usage.Usage
@@ -66,16 +59,8 @@ import org.folderworx.vfs.Entry
 import org.folderworx.vfs.Location
 import java.io.IOException
 
-fun driveName(context: Context, l: Location): String {
-    val id = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(l.authority)) }.getOrNull() ?: return "USB drive"
-    val folder = id.substringAfter(':').substringAfterLast('/')
-    if (folder.isNotEmpty()) return folder
-    val uuid = id.substringBefore(':')
-    return context.getSystemService(StorageManager::class.java).storageVolumes.find { it.uuid == uuid }?.getDescription(context) ?: "USB drive"
-}
-
 fun BrowserModel.pinShortcut(l: Location) {
-    if (!pinFolder(graph.context, l, nameOf(l, this))) say("This home screen does not allow shortcuts.")
+    if (!graph.platform.pin(l, nameOf(l, this))) say("This home screen does not allow shortcuts.")
 }
 
 @Composable
@@ -85,7 +70,7 @@ private fun Head(title: String, back: () -> Unit) = Row(Modifier.fillMaxWidth(),
 }
 
 @Composable
-fun UsageScreen(model: BrowserModel, activity: Activity, root: Location, close: () -> Unit) {
+fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> Unit) {
     var usage by remember(root) { mutableStateOf<Usage?>(null) }
     var error by remember(root) { mutableStateOf<String?>(null) }
     var at by remember(root) { mutableStateOf(root) }
@@ -119,7 +104,7 @@ fun UsageScreen(model: BrowserModel, activity: Activity, root: Location, close: 
         }
         val here = u.of(at)
         if (!files) Text("${formatSize(here.bytes)} in %,d files".format(here.files), Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (u.unreadable > 0) Text("${u.unreadable} folders can’t be read. Android keeps the data of other apps to itself.", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
+        if (u.unreadable > 0) Text("${u.unreadable} folders can’t be read. ${model.graph.platform.unreadable}", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
 
         @Composable
         fun bar(e: Entry, bytes: Long, most: Long, note: String, click: () -> Unit) = Row(

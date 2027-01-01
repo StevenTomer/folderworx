@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "folderworx"
-include(":core", ":app", ":linkcheck")
+include(":core", ":ui", ":app", ":desktop", ":linkcheck")

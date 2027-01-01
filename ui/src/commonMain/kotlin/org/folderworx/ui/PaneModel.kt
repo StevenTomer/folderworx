@@ -15,11 +15,9 @@ import kotlinx.coroutines.withContext
 import org.folderworx.AppGraph
 import org.folderworx.archive.ArchiveLocked
 import org.folderworx.data.FolderView
-import org.folderworx.data.FolderWatch
-import org.folderworx.data.Volumes
 import org.folderworx.net.ConnectionQuestion
 import org.folderworx.ops.Trashed
-import org.folderworx.search.DeviceIndex
+import org.folderworx.search.FileIndex
 import org.folderworx.search.Filter
 import org.folderworx.search.NameQuery
 import org.folderworx.vfs.Entry
@@ -366,7 +364,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
                                     }
                                 }
                             }
-                            (hidden || !e.isHidden) && DeviceIndex.visible(e.location.path, true) && !e.location.path.endsWith("/Android/data") && !e.location.path.endsWith("/Android/obb")
+                            (hidden || !e.isHidden) && FileIndex.visible(e.location.path, true) && !e.location.path.endsWith("/Android/data") && !e.location.path.endsWith("/Android/obb")
                         }
                     }
                     fresh.forEach { found.putIfAbsent(it.entry.location, it) }
@@ -389,7 +387,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
         stopWatch?.invoke()
         stopWatch = null
         if (l == null || !l.isLocal) return
-        stopWatch = FolderWatch.start(l.path) {
+        stopWatch = graph.platform.watch(l.path) {
             scope.launch {
                 observed?.cancel()
                 observed = scope.launch {
@@ -422,7 +420,6 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
         private const val LIMIT = 2000
         private val Sort_ = org.folderworx.vfs.Sort.byName
         fun start(graph: AppGraph): Place = graph.prefs.value?.startFolder?.let { Place.Folder(it) } ?: Place.Home
-        val internal get() = Place.Folder(Volumes.internal)
         fun isMedia(kind: FileKind) = kind == FileKind.IMAGE || kind == FileKind.VIDEO
     }
 }

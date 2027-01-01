@@ -16,18 +16,35 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import org.folderworx.AndroidGraph
 import kotlinx.coroutines.launch
 import org.folderworx.FolderWorX
 import org.folderworx.archive.ArchiveFileSystem
-import org.folderworx.data.Volumes
+import org.folderworx.data.AndroidVolumes
 import org.folderworx.integration.FileProvider
 import org.folderworx.vfs.ContentFileSystem
 import org.folderworx.vfs.Location
 
+class SavedBrowserModel(graph: AndroidGraph, private val state: SavedStateHandle) : BrowserModel(graph) {
+    /** Android may close the app while another one is on screen. Coming back should not lose the place. */
+    fun start(mode: Mode, place: Location?) {
+        val before = state.get<Bundle>("place")?.getStringArrayList("trail")
+        begin(mode, place, before)
+        if (mode is Mode.Browse) state.setSavedStateProvider("place") { Bundle().apply { putStringArrayList("trail", ArrayList(trail())) } }
+    }
+}
+
 abstract class BrowserActivity : ComponentActivity() {
-    protected val model: BrowserModel by viewModels()
+    protected val model: SavedBrowserModel by viewModels {
+        viewModelFactory { initializer { SavedBrowserModel((this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as FolderWorX).graph, createSavedStateHandle()) } }
+    }
     protected abstract fun mode(): Mode?
     protected open fun startAt(): Location? = null
 
@@ -48,16 +65,16 @@ abstract class BrowserActivity : ComponentActivity() {
                 else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                 enableEdgeToEdge(style, style)
             }
-            var access by remember { mutableStateOf(Volumes.hasAccess()) }
-            LifecycleResumeEffect(Unit) { access = Volumes.hasAccess(); onPauseOrDispose { } }
-            FolderWorXTheme(prefs) {
+            var access by remember { mutableStateOf(AndroidVolumes.hasAccess()) }
+            LifecycleResumeEffect(Unit) { access = AndroidVolumes.hasAccess(); onPauseOrDispose { } }
+            FolderWorXTheme(graph.platform, prefs) {
                 if (!access || !prefs.welcomeDone) {
-                    PermissionsScreen { access = Volumes.hasAccess(); graph.scope.launch { graph.settings.setWelcomeDone() } }
+                    PermissionsScreen { access = AndroidVolumes.hasAccess(); graph.scope.launch { graph.settings.setWelcomeDone() } }
                 } else {
-                    remember { model.begin(mode, startAt()); true }
+                    remember { model.start(mode, startAt()); true }
                     // Sharing that was switched on goes on, also after a restart.
                     LaunchedEffect(Unit) { graph.links.refresh() }
-                    BrowserScreen(model, prefs)
+                    BrowserScreen(model, prefs, remember { AndroidShell(this@BrowserActivity, graph) })
                 }
             }
         }
@@ -85,7 +102,7 @@ class MainActivity : BrowserActivity() {
         if (uri.authority == "com.android.externalstorage.documents") {
             val id = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()
                 ?: runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
-            val path = id?.let { if (it.startsWith("primary:")) Volumes.internal.path + "/" + it.substringAfter(':') else "/storage/" + it.replaceFirst(':', '/') }
+            val path = id?.let { if (it.startsWith("primary:")) AndroidVolumes.internal.path + "/" + it.substringAfter(':') else "/storage/" + it.replaceFirst(':', '/') }
             if (path != null) return Location.local(path).let { if (java.io.File(it.path).isDirectory) it else ArchiveFileSystem.root(it) }
         }
         return ArchiveFileSystem.root(ContentFileSystem.location(this, uri))
@@ -98,14 +115,17 @@ class MainActivity : BrowserActivity() {
 
 /** Choosing files for another app, or a folder for files another app shared. */
 class PickActivity : BrowserActivity() {
+    /** What another app wants saved. */
+    private var uris: List<Uri> = emptyList()
+
     override fun mode(): Mode? = when (intent.action) {
         Intent.ACTION_GET_CONTENT -> {
             val types = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList()?.ifEmpty { null } ?: listOf(intent.type ?: "*/*")
             Mode.Pick(types, intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
         }
-        Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { Mode.SaveHere(listOf(it)) }
+        Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris = listOf(it); Mode.SaveHere(1) }
         Intent.ACTION_SEND_MULTIPLE ->
-            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { Mode.SaveHere(it) }
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris = it; Mode.SaveHere(it.size) }
         else -> null
     }
 
@@ -120,7 +140,8 @@ class PickActivity : BrowserActivity() {
     }
 
     fun save(to: Location) {
-        (mode() as? Mode.SaveHere)?.let { model.import(it.uris, to) }
+        val from = uris
+        if (from.isNotEmpty()) model.import(to) { from.map { ContentFileSystem.location(applicationContext, it) } }
         finish()
     }
 }

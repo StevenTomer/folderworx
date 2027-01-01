@@ -49,7 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import org.folderworx.data.Volumes
+import org.folderworx.data.AndroidVolumes
 
 fun Context.granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -63,7 +63,7 @@ fun PermissionsScreen(onDone: () -> Unit) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { refresh++; onPauseOrDispose { } }
-    val files = remember(refresh) { Volumes.hasAccess() }
+    val files = remember(refresh) { AndroidVolumes.hasAccess() }
     val needsNotif = Build.VERSION.SDK_INT >= 33
     val notif = remember(refresh) { !needsNotif || context.granted(Manifest.permission.POST_NOTIFICATIONS) }
     var asked by remember { mutableStateOf(false) }

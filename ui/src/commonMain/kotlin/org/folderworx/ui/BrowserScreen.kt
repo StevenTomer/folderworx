@@ -1,12 +1,7 @@
 package org.folderworx.ui
 
-import android.app.Activity
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.animation.AnimatedVisibility
@@ -106,7 +101,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -120,7 +114,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -136,6 +129,7 @@ import kotlinx.coroutines.launch
 import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.data.Layout
 import org.folderworx.data.Prefs
+import org.folderworx.ops.fraction
 import org.folderworx.ops.Work
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
@@ -143,8 +137,7 @@ import org.folderworx.vfs.Sort
 import org.folderworx.vfs.SortBy
 
 @Composable
-fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
-    val activity = LocalActivity.current!!
+fun BrowserScreen(model: BrowserModel, prefs: Prefs, shell: Shell) {
     val snackbar = remember { SnackbarHostState() }
     var settings by remember { mutableStateOf(false) }
 
@@ -166,7 +159,7 @@ fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
     CompositionLocalProvider(LocalDark provides isDark(prefs), LocalGraph provides model.graph) {
         Surface(Modifier.fillMaxSize()) {
             model.usageAt?.let { at ->
-                UsageScreen(model, activity, at) { model.usageAt = null }
+                UsageScreen(model, shell, at) { model.usageAt = null }
                 return@Surface
             }
             model.comparing?.let { job ->
@@ -185,9 +178,9 @@ fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
                 val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val scope = rememberCoroutineScope()
                 val fixedSidebar = total >= 700.dp
-                val drop: (DragAndDropEvent, Location) -> Boolean = { e, to -> dropped(model, activity, e, to) }
+                val drop: (DragAndDropEvent, Location) -> Boolean = { e, to -> dropped(model, shell, e, to) }
                 val sidebar: @Composable () -> Unit = {
-                    Sidebar(model, prefs, activity, drop, onSettings = { settings = true }) { scope.launch { drawer.close() } }
+                    Sidebar(model, prefs, shell, drop, onSettings = { settings = true }) { scope.launch { drawer.close() } }
                 }
                 BackHandler(model.pane.canGoBack || model.pane.selection.isNotEmpty() || model.pane.query.isNotEmpty() || model.pane.filter.active || typing) {
                     if (typing) focus.clearFocus() else model.pane.back()
@@ -195,7 +188,7 @@ fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
                 BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
 
                 val main: @Composable () -> Unit = {
-                    Main(model, prefs, activity, if (fixedSidebar) null else ({ scope.launch { drawer.open() }; Unit }), portrait, drop, snackbar)
+                    Main(model, prefs, shell, if (fixedSidebar) null else ({ scope.launch { drawer.open() }; Unit }), portrait, drop, snackbar)
                 }
                 if (fixedSidebar) Row(Modifier.fillMaxSize()) {
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.width(if (total >= 1000.dp) 256.dp else 216.dp).fillMaxHeight()) { sidebar() }
@@ -203,14 +196,13 @@ fun BrowserScreen(model: BrowserModel, prefs: Prefs) {
                     Box(Modifier.weight(1f)) { main() }
                 } else ModalNavigationDrawer({ ModalDrawerSheet(Modifier.width(300.dp)) { sidebar() } }, drawerState = drawer) { main() }
             }
-            Dialogs(model, prefs, activity)
+            Dialogs(model, prefs, shell)
         }
     }
 }
 
-private fun dropped(model: BrowserModel, activity: Activity, event: DragAndDropEvent, to: Location): Boolean {
-    val e = event.toAndroidDragEvent()
-    (e.localState as? DraggedFiles)?.let { own ->
+private fun dropped(model: BrowserModel, shell: Shell, event: DragAndDropEvent, to: Location): Boolean {
+    model.graph.platform.dragged(event)?.let { own ->
         val sources = own.locations.filter { it.parent != to && it != to }
         if (sources.isEmpty()) return false
         // Within one volume or server a drag moves; across them it copies. Either way it is confirmed first.
@@ -218,16 +210,13 @@ private fun dropped(model: BrowserModel, activity: Activity, event: DragAndDropE
         model.dialog = Dialog.ConfirmTransfer(sources, to, same)
         return true
     }
-    val uris = (0 until (e.clipData?.itemCount ?: 0)).mapNotNull { e.clipData.getItemAt(it).uri }
-    if (uris.isEmpty()) return false
-    activity.requestDragAndDropPermissions(e)
-    model.import(uris, to)
+    model.import(to, shell.accept(event) ?: return false)
     return true
 }
 
 @Composable
 private fun Main(
-    model: BrowserModel, prefs: Prefs, activity: Activity, openMenu: (() -> Unit)?, portrait: Boolean,
+    model: BrowserModel, prefs: Prefs, shell: Shell, openMenu: (() -> Unit)?, portrait: Boolean,
     drop: (DragAndDropEvent, Location) -> Boolean, snackbar: SnackbarHostState,
 ) {
     val focus = LocalFocusManager.current
@@ -248,17 +237,17 @@ private fun Main(
         TopRow(model.pane, openMenu, if (openMenu == null && model.mode is Mode.Browse) model else null)
         when (val m = model.mode) {
             is Mode.Pick -> Banner(if (m.multiple) "Choose files" else "Choose a file")
-            is Mode.SaveHere -> Banner(if (m.uris.size == 1) "Choose a folder to save the file in" else "Choose a folder to save ${m.uris.size} files in")
+            is Mode.SaveHere -> Banner(if (m.count == 1) "Choose a folder to save the file in" else "Choose a folder to save ${m.count} files in")
             Mode.Browse -> Unit
         }
         if (model.tabs.size > 1) Tabs(model)
 
         val second = model.second
-        if (second == null) PaneView(model, model.tabs[model.tab], prefs, activity, null, drop, Modifier.weight(1f).fillMaxWidth(), openMenu != null)
+        if (second == null) PaneView(model, model.tabs[model.tab], prefs, shell, null, drop, Modifier.weight(1f).fillMaxWidth(), openMenu != null)
         else {
             val panes: @Composable (Modifier) -> Unit = { mod ->
-                PaneView(model, model.tabs[model.tab], prefs, activity, !model.secondActive, drop, mod.onTouch { if (model.secondActive) { focus.clearFocus(); model.secondActive = false } })
-                PaneView(model, second, prefs, activity, model.secondActive, drop, mod.onTouch { if (!model.secondActive) { focus.clearFocus(); model.secondActive = true } })
+                PaneView(model, model.tabs[model.tab], prefs, shell, !model.secondActive, drop, mod.onTouch { if (model.secondActive) { focus.clearFocus(); model.secondActive = false } })
+                PaneView(model, second, prefs, shell, model.secondActive, drop, mod.onTouch { if (!model.secondActive) { focus.clearFocus(); model.secondActive = true } })
             }
             if (portrait) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) { panes(Modifier.weight(1f).fillMaxWidth()) }
             else Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) { panes(Modifier.weight(1f).fillMaxHeight()) }
@@ -271,12 +260,12 @@ private fun Main(
         if (!typing || model.pane.selection.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 when (val m = model.mode) {
-                    is Mode.Pick -> PickBar(model, activity, m)
-                    is Mode.SaveHere -> SaveBar(model, activity)
+                    is Mode.Pick -> PickBar(model, shell, m)
+                    is Mode.SaveHere -> SaveBar(model, shell)
                     Mode.Browse -> when {
                         model.pane.place == Place.Bin -> BinBar(model)
-                        model.second != null -> TwoPaneBar(model, activity)
-                        model.pane.selection.isNotEmpty() -> SelectionBar(model, activity, prefs.favorites)
+                        model.second != null -> TwoPaneBar(model, shell)
+                        model.pane.selection.isNotEmpty() -> SelectionBar(model, shell, prefs.favorites)
                         else -> NormalBar(model, prefs)
                     }
                 }
@@ -365,11 +354,11 @@ fun shownTrail(l: Location, model: BrowserModel): List<Location> {
 
 fun nameOf(l: Location, model: BrowserModel): String = if (l.scheme == Location.ARCHIVE && l.isRoot) ArchiveFileSystem.container(l).name else
     model.graph.volumes.volumeOf(l)?.takeIf { it.location == l }?.name
-        ?: if (l.isRoot && l.scheme == Location.PEER) model.graph.links.nameOf(l.authority) else if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) driveName(model.graph.context, l) else "/" else l.name
+        ?: if (l.isRoot && l.scheme == Location.PEER) model.graph.links.nameOf(l.authority) else if (l.isRoot) model.graph.servers.find(l.authority)?.name ?: if (l.scheme == Location.SAF) model.graph.platform.driveName(l) else "/" else l.name
 
 @Composable
 private fun PaneView(
-    model: BrowserModel, pane: PaneModel, prefs: Prefs, activity: Activity, active: Boolean?,
+    model: BrowserModel, pane: PaneModel, prefs: Prefs, shell: Shell, active: Boolean?,
     drop: (DragAndDropEvent, Location) -> Boolean, modifier: Modifier, shortcuts: Boolean = true,
 ) {
     val edge = if (active == true) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier
@@ -418,21 +407,20 @@ private fun PaneView(
                         when {
                             at == Place.Bin && !hits -> BinList(pane, Modifier.fillMaxSize())
                             pane.error != null && !hits -> {
-                                val context = LocalContext.current
-                                val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { pane.refresh() }
+                                val net = model.graph.platform.localNetwork { pane.refresh() }
                                 // Android gives no clear error for this; connections just never answer.
-                                if (folder?.isNetwork == true && model.graph.servers.find(folder.authority)?.seemsLocal != false && !context.canUseLocalNetwork())
-                                    Notice("Android has not allowed FolderWorX to reach devices on your own network.", Modifier.fillMaxSize(), "Allow") { ask.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK) }
+                                if (folder?.isNetwork == true && model.graph.servers.find(folder.authority)?.seemsLocal != false && !net.allowed)
+                                    Notice("Android has not allowed FolderWorX to reach devices on your own network.", Modifier.fillMaxSize(), "Allow") { net.ask() }
                                 else Notice(pane.error!!, Modifier.fillMaxSize()) { pane.refresh() }
                             }
                             rows.isEmpty() && !pane.loading && !pane.searching && at != Place.Home ->
                                 Notice(if (hits) "Nothing found." else if (pane.filter.active) "Nothing here matches the filter." else "This folder is empty.", Modifier.fillMaxSize())
                             else -> FileList(
                                 rows, if (at == Place.Home && !hits) Layout.DETAILS else pane.view.layout, wide, state, pane.selection, pane.selection.isNotEmpty(),
-                                onOpen = { focus.clearFocus(); model.open(activity, it) },
+                                onOpen = { focus.clearFocus(); model.open(shell, it) },
                                 onSelect = { s -> if (model.mode is Mode.Browse) pane.selection = s else if ((model.mode as? Mode.Pick)?.multiple == true) pane.selection = s },
                                 onDrop = drop,
-                                header = if (at == Place.Home && !hits) ({ HomeHeader(model, prefs, activity, shortcuts) }) else null,
+                                header = if (at == Place.Home && !hits) ({ HomeHeader(model, prefs, shell, shortcuts) }) else null,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -484,7 +472,7 @@ private fun Breadcrumbs(model: BrowserModel, prefs: Prefs, pane: PaneModel, drop
         }
         if (pane.canGoForward) IconButton({ pane.forward() }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward") }
         val n = pane.selection.size
-        if (LocalConfiguration.current.screenWidthDp >= 600) IconButton({ pane.pull() }) { Icon(Icons.Default.Refresh, "Refresh", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp) IconButton({ pane.pull() }) { Icon(Icons.Default.Refresh, "Refresh", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         val note = if (n > 0) "$n selected" else if (pane.folder != null && !pane.showsHits && !pane.loading) items(pane.total) else ""
         if (note.isNotEmpty()) Text(note, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -568,7 +556,7 @@ private fun NormalBar(model: BrowserModel, prefs: Prefs) = Row(Modifier.fillMaxW
         if (folder != null) {
             entry(if (folder in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(folder) }
             entry("Storage used here") { model.usageAt = folder }
-            entry("Add to home screen") { model.pinShortcut(folder) }
+            if (model.graph.platform.canPin) entry("Add to home screen") { model.pinShortcut(folder) }
             entry("Folder properties") { model.graph.vfs.let { v -> model.pane.properties(model, folder) } }
         }
         entry(if (prefs.showHidden) "Hide hidden files" else "Show hidden files") { model.graph.scope.launch { model.graph.settings.setShowHidden(!prefs.showHidden) } }
@@ -583,12 +571,12 @@ private fun PaneModel.properties(model: BrowserModel, l: Location) {
 }
 
 @Composable
-private fun SelectionBar(model: BrowserModel, activity: Activity, favorites: List<Location>) = Row(Modifier.fillMaxWidth()) {
+private fun SelectionBar(model: BrowserModel, shell: Shell, favorites: List<Location>) = Row(Modifier.fillMaxWidth()) {
     val pane = model.pane
     val s = pane.selected
     val files = s.isNotEmpty() && s.none { it.isDir }
     val writable = s.isNotEmpty() && s.all { model.graph.vfs[it.location].writable }
-    BarButton(Icons.Default.Share, "Share", files) { model.unlocked(s.map { it.location }) { model.graph.opener.share(activity, s) } }
+    BarButton(Icons.Default.Share, "Share", files) { model.unlocked(s.map { it.location }) { shell.share(s) } }
     BarButton(Icons.Default.ContentCopy, "Copy") { model.clip(false) }
     BarButton(Icons.AutoMirrored.Filled.DriveFileMove, "Move", writable) { model.clip(true) }
     BarButton(Icons.Default.DriveFileRenameOutline, "Rename", writable) { model.askRename() }
@@ -616,7 +604,7 @@ private fun BrowserModel.toggleTwoPanesKeeping() {
 }
 
 @Composable
-private fun TwoPaneBar(model: BrowserModel, activity: Activity) = Row(Modifier.fillMaxWidth()) {
+private fun TwoPaneBar(model: BrowserModel, shell: Shell) = Row(Modifier.fillMaxWidth()) {
     val pane = model.pane
     val target = model.otherPane?.folder
     val s = pane.selected
@@ -634,7 +622,7 @@ private fun TwoPaneBar(model: BrowserModel, activity: Activity) = Row(Modifier.f
         entry("Back to one folder") { model.toggleTwoPanes() }
         entry("Show this folder in the other pane", pane.folder != null) { pane.folder?.let { model.otherPane?.go(Place.Folder(it)) } }
         entry("Rename", writable) { model.askRename() }
-        entry("Share", s.isNotEmpty() && s.none { it.isDir }) { model.graph.opener.share(activity, s) }
+        entry("Share", s.isNotEmpty() && s.none { it.isDir }) { shell.share(s) }
         entry("Open with…", s.size == 1 && !s[0].isDir) { model.chooseApp(s[0]) }
         entry("Properties", s.isNotEmpty()) { model.dialog = Dialog.Properties(s) }
         entry("Select all") { pane.selectAll() }
@@ -651,18 +639,18 @@ private fun BinBar(model: BrowserModel) = Row(Modifier.fillMaxWidth()) {
 }
 
 @Composable
-private fun PickBar(model: BrowserModel, activity: Activity, m: Mode.Pick) = Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    OutlinedButton({ activity.finish() }, Modifier.weight(1f)) { Text("Cancel") }
+private fun PickBar(model: BrowserModel, shell: Shell, m: Mode.Pick) = Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    OutlinedButton({ shell.finish() }, Modifier.weight(1f)) { Text("Cancel") }
     val s = model.pane.selected.filter { !it.isDir }
-    if (m.multiple) Button({ (activity as PickActivity).deliver(s.map { it.location }) }, Modifier.weight(1f), enabled = s.isNotEmpty()) { Text(if (s.isEmpty()) "Choose" else "Choose ${s.size}") }
+    if (m.multiple) Button({ shell.deliver(s.map { it.location }) }, Modifier.weight(1f), enabled = s.isNotEmpty()) { Text(if (s.isEmpty()) "Choose" else "Choose ${s.size}") }
 }
 
 @Composable
-private fun SaveBar(model: BrowserModel, activity: Activity) = Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun SaveBar(model: BrowserModel, shell: Shell) = Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     val folder = model.pane.folder
-    OutlinedButton({ activity.finish() }, Modifier.weight(1f)) { Text("Cancel") }
+    OutlinedButton({ shell.finish() }, Modifier.weight(1f)) { Text("Cancel") }
     IconButton({ model.dialog = Dialog.NewItem(folder!!) }, enabled = folder != null) { Icon(Icons.Default.CreateNewFolder, "New folder") }
-    Button({ (activity as PickActivity).save(folder!!) }, Modifier.weight(1f), enabled = folder != null && model.graph.vfs[folder].writable) { Text("Save here") }
+    Button({ shell.save(folder!!) }, Modifier.weight(1f), enabled = folder != null && model.graph.vfs[folder].writable) { Text("Save here") }
 }
 
 /** What is being copied or moved right now. Tap for details. */
@@ -675,7 +663,7 @@ private fun OperationStrip(model: BrowserModel) {
     AnimatedVisibility(show && jobs.isNotEmpty()) {
         val job = jobs.firstOrNull { it.active } ?: jobs.firstOrNull() ?: return@AnimatedVisibility
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).clickable { model.dialog = Dialog.Operations }) {
-            if (job.active) LinearProgressIndicator({ org.folderworx.ops.TransferService.fraction(job.progress) / 1000f }, Modifier.fillMaxWidth())
+            if (job.active) LinearProgressIndicator({ job.progress.fraction / 1000f }, Modifier.fillMaxWidth())
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (job.active) job.title else "${items(job.failures.size)} had problems. Tap to see.", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 if (jobs.size > 1) Text("+${jobs.size - 1}", style = MaterialTheme.typography.labelMedium)

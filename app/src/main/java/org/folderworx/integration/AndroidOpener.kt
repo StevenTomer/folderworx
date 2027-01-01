@@ -7,14 +7,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.drawable.Drawable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+import org.folderworx.ui.AppChoice
+import org.folderworx.ui.Opener
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.Vfs
 
-data class AppChoice(val component: ComponentName, val label: String, val icon: Drawable)
-
 /** Hands files to other apps. */
-class Opener(private val context: Context, private val vfs: Vfs) {
+class AndroidOpener(private val context: Context, private val vfs: Vfs) : Opener {
     private val packages get() = context.packageManager
 
     fun viewIntent(e: Entry, type: String = Mime.of(e.location.name)): Intent {
@@ -28,25 +29,24 @@ class Opener(private val context: Context, private val vfs: Vfs) {
     private fun find(intent: Intent) = packages.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         .filter { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
 
-    fun choices(e: Entry, anyType: Boolean = false): List<AppChoice> {
+    override fun choices(e: Entry, anyType: Boolean): List<AppChoice> {
         val found = if (anyType) {
             listOf("text/plain", "image/*", "video/*", "audio/*", "application/pdf", "application/zip", "*/*")
                 .flatMap { find(viewIntent(e, it)) }
         } else find(viewIntent(e))
         return found.distinctBy { it.activityInfo.packageName + it.activityInfo.name }
-            .map { AppChoice(ComponentName(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(packages).toString(), it.loadIcon(packages)) }
+            .map { AppChoice(ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString(), it.loadLabel(packages).toString(), it.loadIcon(packages).toBitmap(96, 96).asImageBitmap()) }
             .sortedBy { it.label.lowercase() }
     }
 
     /** The app Android itself would use without asking, if there is one. */
-    fun systemDefault(e: Entry): ComponentName? = packages.resolveActivity(viewIntent(e), PackageManager.MATCH_DEFAULT_ONLY)
+    override fun systemDefault(e: Entry): String? = packages.resolveActivity(viewIntent(e), PackageManager.MATCH_DEFAULT_ONLY)
         ?.activityInfo?.takeIf { it.packageName != "android" && it.packageName != context.packageName && "resolver" !in it.name.lowercase() }
-        ?.let { ComponentName(it.packageName, it.name) }
+        ?.let { ComponentName(it.packageName, it.name).flattenToString() }
 
     /** False when that app is gone or refuses. */
-    fun open(activity: Activity, e: Entry, app: ComponentName, anyType: Boolean = false): Boolean {
-        val intent = viewIntent(e).setComponent(app)
-        if (anyType) intent.setDataAndType(intent.data, intent.type)
+    fun open(activity: Activity, e: Entry, app: String): Boolean {
+        val intent = viewIntent(e).setComponent(ComponentName.unflattenFromString(app) ?: return false)
         return try {
             activity.startActivity(intent)
             true

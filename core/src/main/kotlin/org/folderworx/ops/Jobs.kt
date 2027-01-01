@@ -319,3 +319,11 @@ class Jobs(private val system: JobsHome, private val scope: CoroutineScope, priv
         if (local.isNotEmpty()) system.changed(local)
     }
 }
+
+/** How far along, out of 1000. */
+val Progress.fraction: Int
+    get() = when {
+        totalBytes > 0 -> (bytes * 1000 / totalBytes).toInt().coerceIn(0, 1000)
+        totalFiles > 0 -> files * 1000 / totalFiles
+        else -> 0
+    }

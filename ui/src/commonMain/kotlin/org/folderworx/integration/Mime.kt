@@ -1,9 +1,11 @@
 package org.folderworx.integration
 
-import android.webkit.MimeTypeMap
 import org.folderworx.vfs.FileKind
 
 object Mime {
+    /** The system's own table. Set before anything else happens. */
+    @Volatile var system: (extension: String) -> String? = { null }
+
     /** Types Android's own table lacks, or did on older versions. */
     private val more = mapOf(
         "md" to "text/markdown", "log" to "text/plain", "conf" to "text/plain", "cfg" to "text/plain", "ini" to "text/plain",
@@ -15,7 +17,7 @@ object Mime {
 
     fun of(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: more[ext]
+        return system(ext) ?: more[ext]
             ?: if (FileKind.of(name) == FileKind.TEXT) "text/plain" else "application/octet-stream"
     }
 

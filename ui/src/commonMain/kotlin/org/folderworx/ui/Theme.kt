@@ -1,16 +1,12 @@
 package org.folderworx.ui
 
-import android.os.Build
-import android.text.format.DateUtils
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import org.folderworx.data.Prefs
 import org.folderworx.data.ThemeChoice
 import org.folderworx.vfs.FileKind
@@ -40,15 +36,14 @@ fun isDark(prefs: Prefs) = when (prefs.theme) {
 }
 
 @Composable
-fun FolderWorXTheme(prefs: Prefs, content: @Composable () -> Unit) {
+fun FolderWorXTheme(platform: Platform, prefs: Prefs, content: @Composable () -> Unit) {
     val dark = isDark(prefs)
-    val context = LocalContext.current
     val scheme = when {
-        prefs.dynamicColor && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        prefs.dynamicColor && platform.hasWallpaperColors -> platform.wallpaperColors(dark)
         dark -> org.folderworx.ui.dark
         else -> light
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalPlatform provides platform) { MaterialTheme(colorScheme = scheme, content = content) }
 }
 
 /** One steady color per kind of file, readable on light and dark. */
@@ -73,12 +68,14 @@ fun formatSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-/** The time for today, otherwise the date, in the phone's own format. */
+/** The time for today, otherwise the date, in the device's own format. */
 fun formatDate(time: Long): String = when {
     time <= 0 -> ""
-    DateUtils.isToday(time) -> DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time))
+    isToday(time) -> DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time))
     else -> DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(time))
 }
+
+private fun isToday(time: Long) = java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault()).toLocalDate() == java.time.LocalDate.now()
 
 fun formatFullDate(time: Long): String =
     if (time <= 0) "Unknown" else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(time))

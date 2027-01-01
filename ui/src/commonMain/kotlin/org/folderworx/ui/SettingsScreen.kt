@@ -1,7 +1,5 @@
 package org.folderworx.ui
 
-import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,16 +29,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.folderworx.AppGraph
-import org.folderworx.BuildConfig
 import org.folderworx.data.Prefs
 import org.folderworx.data.ThemeChoice
-import org.folderworx.data.Volumes
 
 @Composable
 fun SettingsScreen(graph: AppGraph, prefs: Prefs, onClose: () -> Unit) {
     var licenses by remember { mutableStateOf(false) }
-    if (licenses) return LicensesScreen { licenses = false }
+    if (licenses) return LicensesScreen(graph.platform.libraries) { licenses = false }
     BackHandler { onClose() }
+    val home = graph.volumes.internal
     fun set(change: suspend org.folderworx.data.Settings.() -> Unit) { graph.scope.launch { graph.settings.change() } }
 
     @Composable
@@ -62,26 +59,27 @@ fun SettingsScreen(graph: AppGraph, prefs: Prefs, onClose: () -> Unit) {
         }
         SectionTitle("Appearance")
         Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeChoice.entries.forEach { t -> FilterChip(prefs.theme == t, { set { setTheme(t) } }, { Text(t.label) }) }
+            ThemeChoice.entries.forEach { t -> FilterChip(prefs.theme == t, { set { setTheme(t) } }, { Text(if (t == ThemeChoice.SYSTEM) "Same as ${graph.platform.name}" else t.label) }) }
         }
-        if (Build.VERSION.SDK_INT >= 31) line("Colors from the wallpaper", onClick = { set { setDynamicColor(!prefs.dynamicColor) } }) { Switch(prefs.dynamicColor, { set { setDynamicColor(it) } }) }
+        if (graph.platform.hasWallpaperColors) line("Colors from the wallpaper", onClick = { set { setDynamicColor(!prefs.dynamicColor) } }) { Switch(prefs.dynamicColor, { set { setDynamicColor(it) } }) }
         SectionTitle("Folders")
         line("Show hidden files", "Names that start with a dot", { set { setShowHidden(!prefs.showHidden) } }) { Switch(prefs.showHidden, { set { setShowHidden(it) } }) }
         line("Open at", if (prefs.startFolder == null) "Start screen with recent files" else prefs.startFolder.path)
         Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(prefs.startFolder == null, { set { setStartFolder(null) } }, { Text("Start screen") })
-            FilterChip(prefs.startFolder == Volumes.internal, { set { setStartFolder(Volumes.internal) } }, { Text("Internal storage") })
+            FilterChip(prefs.startFolder == home, { set { setStartFolder(home) } }, { Text(graph.volumes.volumeOf(home)?.takeIf { it.location == home }?.name ?: home.name) })
         }
         SectionTitle("Opening files")
         line("Forget default apps", if (prefs.openWith.isEmpty()) "None chosen" else prefs.openWith.keys.joinToString { ".$it" }, { set { clearOpenWith() } })
         line("Clear the list of opened files", onClick = { set { clearOpened() } })
         SectionTitle("About")
         line("Open source licenses", "The libraries FolderWorX is built on", { licenses = true })
-        line("FolderWorX ${BuildConfig.VERSION_NAME}", "Free software under the GNU GPL, version 3. No ads, no tracking.")
+        line("FolderWorX ${graph.platform.version}", "Free software under the GNU GPL, version 3. No ads, no tracking.")
     }
 }
 
-private class Library(val name: String, val use: String, val license: String, val url: String)
+/** Something FolderWorX is built on. */
+class Library(val name: String, val use: String, val license: String, val url: String)
 
 private val libraries = listOf(
     Library("Material Files", "Parts of the SFTP and archive code, © Hai Zhang", "GPL-3.0", "https://github.com/zhanghai/MaterialFiles"),
@@ -91,15 +89,13 @@ private val libraries = listOf(
     Library("Apache Commons Net", "FTP, © The Apache Software Foundation", "Apache-2.0", "https://commons.apache.org/proper/commons-net/"),
     Library("OkHttp and Okio", "WebDAV, © Square", "Apache-2.0", "https://square.github.io/okhttp/"),
     Library("Bouncy Castle", "Encryption", "MIT", "https://www.bouncycastle.org"),
-    Library("libarchive for Android", "Reads archives", "Apache-2.0, libarchive: BSD", "https://github.com/zhanghai/libarchive-android"),
-    Library("sora-editor", "Text editor, © Rosemoe", "LGPL-2.1", "https://github.com/Rosemoe/sora-editor"),
     Library("juniversalchardet", "Recognizes text encodings", "MPL-1.1", "https://github.com/albfernandez/juniversalchardet"),
     Library("SLF4J", "Used by the network libraries", "MIT", "https://www.slf4j.org"),
     Library("Jetpack Compose, AndroidX, Kotlin", "Interface and language", "Apache-2.0", "https://developer.android.com/jetpack"),
 )
 
 @Composable
-private fun LicensesScreen(close: () -> Unit) {
+private fun LicensesScreen(more: List<Library>, close: () -> Unit) {
     BackHandler { close() }
     val links = androidx.compose.ui.platform.LocalUriHandler.current
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) {
@@ -107,7 +103,7 @@ private fun LicensesScreen(close: () -> Unit) {
             IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text("Open source licenses", style = MaterialTheme.typography.titleLarge)
         }
-        libraries.forEach { l ->
+        (libraries.take(7) + more + libraries.drop(7)).forEach { l ->
             Column(Modifier.fillMaxWidth().clickable { runCatching { links.openUri(l.url) } }.padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Text(l.name, style = MaterialTheme.typography.bodyLarge)
                 Text("${l.use}. ${l.license}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

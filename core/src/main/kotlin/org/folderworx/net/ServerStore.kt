@@ -1,30 +1,24 @@
 package org.folderworx.net
 
-import android.content.Context
-import android.provider.DocumentsContract
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
+import java.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import org.folderworx.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
-/**
- * The saved servers. Passwords and keys are encrypted with a key that lives in Android's
- * Keystore and can't leave the device. The app takes no part in backups.
- */
-class ServerStore(private val context: Context) : ServerDirectory {
-    private val listFile = File(context.filesDir, "servers.json")
-    private val secretFile = File(context.filesDir, "secrets.json")
+/** Keeps secrets in a form that is of no use outside this device. */
+interface Vault {
+    /** [tie] has to be the same again for [open], so that sealed secrets can't be swapped around. */
+    fun seal(secret: ByteArray, tie: ByteArray): ByteArray
+    fun open(sealed: ByteArray, tie: ByteArray): ByteArray
+}
+
+/** The saved servers. Passwords and keys are only stored sealed. */
+class ServerStore(folder: File, private val vault: Vault, private val changed: () -> Unit = {}) : ServerDirectory {
+    private val listFile = File(folder, "servers.json")
+    private val secretFile = File(folder, "secrets.json")
     private val _servers = MutableStateFlow(load())
     val servers: StateFlow<List<Server>> = _servers
 
@@ -82,7 +76,7 @@ class ServerStore(private val context: Context) : ServerDirectory {
                 .put("askPassword", s.askPassword).put("hostKey", s.hostKey.orEmpty()).put("encrypted", s.encrypted)
         })
         replace(listFile, a.toString())
-        context.contentResolver.notifyChange(DocumentsContract.buildRootsUri("${BuildConfig.APPLICATION_ID}.documents"), null)
+        changed()
     }
 
     private fun replace(file: File, text: String) {
@@ -96,41 +90,16 @@ class ServerStore(private val context: Context) : ServerDirectory {
     fun stored(id: String): Secrets? {
         val sealed = box().optString(id).ifEmpty { return null }
         return runCatching {
-            val raw = Base64.decode(sealed, Base64.NO_WRAP)
-            val c = Cipher.getInstance(AES)
-            c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, IV))
-            c.updateAAD(id.toByteArray())
-            JSONObject(String(c.doFinal(raw, IV, raw.size - IV))).run { Secrets(getString("password"), getString("key")) }
+            JSONObject(String(vault.open(Base64.getDecoder().decode(sealed), id.toByteArray()))).run { Secrets(getString("password"), getString("key")) }
         }.getOrNull()
     }
 
     private fun store(id: String, s: Secrets?) {
         val box = box()
         if (s == null) box.remove(id) else {
-            val c = Cipher.getInstance(AES)
-            c.init(Cipher.ENCRYPT_MODE, key())
-            // Tied to its server, so sealed secrets can't be swapped around.
-            c.updateAAD(id.toByteArray())
-            val sealed = c.iv + c.doFinal(JSONObject().put("password", s.password).put("key", s.privateKey).toString().toByteArray())
-            box.put(id, Base64.encodeToString(sealed, Base64.NO_WRAP))
+            val sealed = vault.seal(JSONObject().put("password", s.password).put("key", s.privateKey).toString().toByteArray(), id.toByteArray())
+            box.put(id, Base64.getEncoder().encodeToString(sealed))
         }
         replace(secretFile, box.toString())
-    }
-
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build(),
-            )
-        }.generateKey()
-    }
-
-    private companion object {
-        const val AES = "AES/GCM/NoPadding"
-        const val ALIAS = "server-secrets"
-        const val IV = 12
     }
 }

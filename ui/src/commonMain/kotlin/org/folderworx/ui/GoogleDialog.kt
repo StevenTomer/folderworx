@@ -1,10 +1,6 @@
 package org.folderworx.ui
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -27,9 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.first
@@ -54,7 +48,8 @@ private val steps = listOf(
 /** Leads through making a key of one's own at Google, and signs in with it. */
 @Composable
 fun GoogleDialog(model: BrowserModel, existing: Server?, note: String?, close: () -> Unit) {
-    val context = LocalContext.current
+    val platform = model.graph.platform
+    val links = LocalUriHandler.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -65,7 +60,7 @@ fun GoogleDialog(model: BrowserModel, existing: Server?, note: String?, close: (
     val waiting = model.signIn
     val done = { model.stopSignIn(); close() }
 
-    fun browse(page: String) = try { context.startActivity(Intent(Intent.ACTION_VIEW, page.toUri())) } catch (_: ActivityNotFoundException) { problem = "There is no browser on this device." }
+    fun browse(page: String) = try { links.openUri(page) } catch (_: IllegalArgumentException) { problem = "There is no browser on this device." }
 
     fun go(k: GoogleKey) {
         problem = null
@@ -73,9 +68,9 @@ fun GoogleDialog(model: BrowserModel, existing: Server?, note: String?, close: (
         model.signInToGoogle(existing, k, ::browse, { lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) } }) { problem = it }
     }
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) try {
-            key = GoogleKey.parse(context.contentResolver.openInputStream(uri)!!.use { it.readAtMost(20_000) }.decodeToString())
+    val pick = platform.filePicker(20_000) { bytes ->
+        try {
+            key = GoogleKey.parse(bytes.decodeToString())
             problem = null
         } catch (e: IOException) {
             problem = e.message
@@ -95,17 +90,17 @@ fun GoogleDialog(model: BrowserModel, existing: Server?, note: String?, close: (
                 } else if (key != null) {
                     Text(if (existing != null) existing.user else "The key is ready. Now sign in with your Google account.")
                     Button({ go(key!!) }, Modifier.fillMaxWidth()) { Text(if (existing != null) "Sign in again" else "Sign in with Google") }
-                    TextButton({ pick.launch(arrayOf("*/*")) }) { Text("Use another key file…") }
+                    TextButton({ pick() }) { Text("Use another key file…") }
                 } else {
                     Text("Google only lets an app see a whole Drive with a key. You make your own, which is free and takes about ten minutes, once. It is kept encrypted on this device, and works on your other devices too.")
-                    Button({ pick.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Choose key file…") }
+                    Button({ pick() }, Modifier.fillMaxWidth()) { Text("Choose key file…") }
                     if (!help) TextButton({ help = true }) { Text("I don’t have one yet") } else {
                         Text("This is easier on a computer: open console.cloud.google.com there and copy the file over afterwards.", style = MaterialTheme.typography.bodySmall)
                         steps.forEachIndexed { i, s ->
                             Text("${i + 1}. ${s.text}")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton({ browse(s.page) }) { Text("Open page ${i + 1}") }
-                                s.copy?.let { c -> TextButton({ scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("", c))) } }) { Text(if (c.startsWith("https")) "Copy address" else "Copy “$c”") } }
+                                s.copy?.let { c -> TextButton({ scope.launch { clipboard.setClipEntry(platform.clip(c)) } }) { Text(if (c.startsWith("https")) "Copy address" else "Copy “$c”") } }
                             }
                         }
                         Text("Then choose the downloaded file above. Don’t give it to anyone.")

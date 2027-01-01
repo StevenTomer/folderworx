@@ -1,15 +1,12 @@
 package org.folderworx.ui
 
-import android.app.Activity
-import android.app.Application
-import android.content.ComponentName
-import android.net.Uri
+import androidx.lifecycle.ViewModel
+import org.folderworx.AppGraph
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,13 +16,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import org.folderworx.FolderWorX
 import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.ArchiveLocked
 import org.folderworx.compare.SyncPlan
 import org.folderworx.data.BUILT_IN
-import org.folderworx.data.Volumes
-import org.folderworx.integration.AppChoice
 import org.folderworx.integration.Mime
 import org.folderworx.net.ConnectionQuestion
 import org.folderworx.net.GoogleKey
@@ -34,7 +28,6 @@ import org.folderworx.net.Secrets
 import org.folderworx.net.Server
 import org.folderworx.ops.Moved
 import org.folderworx.ops.Work
-import org.folderworx.vfs.ContentFileSystem
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
@@ -47,7 +40,7 @@ sealed interface Mode {
     /** Another app asked for a file. */
     data class Pick(val types: List<String>, val multiple: Boolean) : Mode
     /** Files were shared to us and need a folder. */
-    data class SaveHere(val uris: List<Uri>) : Mode
+    data class SaveHere(val count: Int) : Mode
 }
 
 data class Clipboard(val items: List<Location>, val cut: Boolean)
@@ -80,8 +73,8 @@ class CompareJob(val left: Location, val right: Location, val byContent: Boolean
 
 data class Message(val text: String, val undo: Work? = null)
 
-class BrowserModel(app: Application, private val state: androidx.lifecycle.SavedStateHandle) : AndroidViewModel(app) {
-    val graph = (app as FolderWorX).graph
+open class BrowserModel(val graph: AppGraph) : ViewModel() {
+    private val internal get() = Place.Folder(graph.volumes.internal)
     var mode: Mode = Mode.Browse
         private set
 
@@ -99,20 +92,16 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
     private var begun = false
 
     /** Called once the settings are known. */
-    fun begin(m: Mode, place: Location?) {
-        val at = place?.let(Volumes::real)
+    fun begin(m: Mode, place: Location?, trail: List<String>? = null) {
+        val at = place?.let(graph.volumes::real)
         if (begun) {
             if (at != null) pane.go(Place.Folder(at))
             return
         }
         begun = true
         mode = m
-        tabs += newPane(at?.let { Place.Folder(it) } ?: if (m is Mode.SaveHere) PaneModel.internal else PaneModel.start(graph))
-        if (m is Mode.Browse) {
-            // Android may close the app while another one is on screen. Coming back should not lose the place.
-            if (at == null) state.get<android.os.Bundle>("place")?.getStringArrayList("trail")?.let(tabs[0]::restore)
-            state.setSavedStateProvider("place") { android.os.Bundle().apply { putStringArrayList("trail", tabs[tab].save()) } }
-        }
+        tabs += newPane(at?.let { Place.Folder(it) } ?: if (m is Mode.SaveHere) internal else PaneModel.start(graph))
+        if (m is Mode.Browse && at == null) trail?.let(tabs[0]::restore)
         viewModelScope.launch { graph.jobs.changes.collect { dirs -> panes().forEach { it.changed(dirs) } } }
         viewModelScope.launch {
             graph.jobs.finished.collect { job ->
@@ -137,6 +126,9 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
             }
         }
     }
+
+    /** What [begin] needs to come back to the same place. */
+    fun trail(): List<String> = tabs.getOrNull(tab)?.save().orEmpty()
 
     private fun skipped(n: Int) = if (n > 0) ", $n skipped" else ""
     private fun panes() = tabs + listOfNotNull(second)
@@ -171,7 +163,7 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
     fun toggleTwoPanes() {
         val s = second
         if (s == null) {
-            if (pane.folder == null) pane.go(PaneModel.internal)
+            if (pane.folder == null) pane.go(internal)
             second = newPane(pane.place)
         } else {
             if (secondActive) tabs[tab].go(s.place)
@@ -191,14 +183,14 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
 
     // Opening
 
-    fun open(activity: Activity, e: Entry) {
+    fun open(shell: Shell, e: Entry) {
         val m = mode
         when {
             e.isDir -> pane.go(Place.Folder(e.location))
             FileKind.isBrowsableArchive(e.location.name) && m !is Mode.Pick -> pane.go(Place.Folder(ArchiveFileSystem.root(e.location)))
             m is Mode.SaveHere -> Unit
-            m is Mode.Pick -> if (m.multiple) pane.toggle(e.location) else unlocked(listOf(e.location)) { (activity as PickActivity).deliver(listOf(e.location)) }
-            else -> unlocked(listOf(e.location)) { viewModelScope.launch { openOutside(activity, e) } }
+            m is Mode.Pick -> if (m.multiple) pane.toggle(e.location) else unlocked(listOf(e.location)) { shell.deliver(listOf(e.location)) }
+            else -> unlocked(listOf(e.location)) { viewModelScope.launch { openOutside(shell, e) } }
         }
     }
 
@@ -246,21 +238,21 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
     }
 
     /** The built-in editor. */
-    fun openText(activity: Activity, e: Entry) {
-        activity.startActivity(TextActivity.intent(activity, e.location))
+    fun openText(shell: Shell, e: Entry) {
+        shell.openText(e.location)
         graph.scope.launch { graph.settings.addOpened(e.location) }
     }
 
-    private suspend fun openOutside(activity: Activity, e: Entry) {
+    private suspend fun openOutside(shell: Shell, e: Entry) {
         val saved = graph.prefs.value?.openWith?.get(e.extension)
-        if (saved != null && saved != BUILT_IN) ComponentName.unflattenFromString(saved)?.let {
-            if (launch(activity, e, it)) return
+        if (saved != null && saved != BUILT_IN) {
+            if (launch(shell, e, saved)) return
         }
-        if (saved == BUILT_IN || saved == null && FileKind.of(e) == FileKind.TEXT) return openText(activity, e)
+        if (saved == BUILT_IN || saved == null && FileKind.of(e) == FileKind.TEXT) return openText(shell, e)
         val default = withContext(Dispatchers.IO) { graph.opener.systemDefault(e) }
-        if (default != null && launch(activity, e, default)) return
+        if (default != null && launch(shell, e, default)) return
         val apps = withContext(Dispatchers.IO) { graph.opener.choices(e) }
-        if (apps.size == 1 && launch(activity, e, apps[0].component)) return
+        if (apps.size == 1 && launch(shell, e, apps[0].id)) return
         chooseApp(e)
     }
 
@@ -276,14 +268,14 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
         }
     }
 
-    fun launch(activity: Activity, e: Entry, app: ComponentName): Boolean {
-        val ok = graph.opener.open(activity, e, app)
+    fun launch(shell: Shell, e: Entry, app: String): Boolean {
+        val ok = shell.open(e, app)
         if (ok) graph.scope.launch { graph.settings.addOpened(e.location) }
         return ok
     }
 
-    fun rememberApp(e: Entry, app: ComponentName) {
-        if (e.extension.isNotEmpty()) graph.scope.launch { graph.settings.setOpenWith(e.extension, app.flattenToString()) }
+    fun rememberApp(e: Entry, app: String) {
+        if (e.extension.isNotEmpty()) graph.scope.launch { graph.settings.setOpenWith(e.extension, app) }
     }
 
     fun rememberBuiltIn(e: Entry) { graph.scope.launch { graph.settings.setOpenWith(e.extension, BUILT_IN) } }
@@ -323,9 +315,10 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
         panes().forEach { it.selection = emptySet() }
     }
 
-    fun import(uris: List<Uri>, to: Location) {
+    /** Files from another app. Finding out about them can take a moment. */
+    fun import(to: Location, files: () -> List<Location>) {
         viewModelScope.launch {
-            val from = withContext(Dispatchers.IO) { uris.map { ContentFileSystem.location(graph.context, it) } }
+            val from = withContext(Dispatchers.IO) { files() }
             graph.jobs.start(Work.Copy(from, to))
         }
     }
@@ -401,17 +394,9 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
 
     // USB drives
 
-    fun drives(): List<Location> = graph.context.contentResolver.persistedUriPermissions.map { Location(Location.SAF, it.uri.toString(), "/") }
-
-    fun addDrive(uri: Uri) {
-        if (uri.authority != "com.android.externalstorage.documents") return say("Only drives connected to this device can be added here.")
-        graph.context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        pane.go(Place.Folder(Location(Location.SAF, uri.toString(), "/")))
-    }
-
     fun removeDrive(l: Location) {
         panes().filter { it.folder?.sameTree(l) == true }.forEach { it.go(Place.Home) }
-        runCatching { graph.context.contentResolver.releasePersistableUriPermission(Uri.parse(l.authority), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        graph.platform.forgetDrive(l)
     }
 
     // Servers
@@ -510,7 +495,7 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
                 val two = second!!
                 // Keep whichever side already shows something on this device.
                 if (one.folder?.scheme == Location.PEER && two.folder?.scheme != Location.PEER) one.go(there)
-                else { if (one.folder?.scheme == Location.PEER) one.go(PaneModel.internal); two.go(there) }
+                else { if (one.folder?.scheme == Location.PEER) one.go(internal); two.go(there) }
                 secondActive = false
             } catch (e: IOException) {
                 say(e.message ?: "Could not connect to ${links.nameOf(id)}.")
@@ -533,17 +518,17 @@ class BrowserModel(app: Application, private val state: androidx.lifecycle.Saved
     }
 
     /** A favorite can be a folder or a single file. */
-    fun openFavorite(activity: Activity, l: Location) {
+    fun openFavorite(shell: Shell, l: Location) {
         viewModelScope.launch {
             // Whatever goes wrong here, the folder view explains it better.
             val e = withContext(Dispatchers.IO) { runCatching { graph.vfs.stat(l) }.getOrNull() }
-            if (e == null || e.isDir) pane.go(Place.Folder(l)) else open(activity, e)
+            if (e == null || e.isDir) pane.go(Place.Folder(l)) else open(shell, e)
         }
     }
 
     /** Goes to a typed path or address. */
     fun goTo(text: String) {
-        val l = Location.parse(text.trim())?.let(Volumes::real)
+        val l = Location.parse(text.trim())?.let(graph.volumes::real)
         if (l == null) {
             say("That is not a path this app understands.")
             return

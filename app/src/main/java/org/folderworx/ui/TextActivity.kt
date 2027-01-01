@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -261,7 +260,7 @@ class TextActivity : ComponentActivity() {
                 val style = if (dark) androidx.activity.SystemBarStyle.dark(clear) else androidx.activity.SystemBarStyle.light(clear, clear)
                 enableEdgeToEdge(style, style)
             }
-            FolderWorXTheme(prefs) { Surface(Modifier.fillMaxSize()) { TextScreen(model) { finish() } } }
+            FolderWorXTheme(model.graph.platform, prefs) { Surface(Modifier.fillMaxSize()) { TextScreen(model) { finish() } } }
         }
     }
 

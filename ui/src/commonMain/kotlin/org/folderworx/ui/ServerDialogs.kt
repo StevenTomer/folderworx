@@ -1,9 +1,5 @@
 package org.folderworx.ui
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,45 +45,36 @@ import org.folderworx.net.PasswordNeeded
 import org.folderworx.net.Secrets
 import org.folderworx.net.Server
 import org.folderworx.net.SignInNeeded
-import org.folderworx.net.discover
 import org.folderworx.vfs.Location
 import java.util.UUID
 
-/** From Android 17 on, reaching a computer on the same network needs the person's consent. */
-fun android.content.Context.canUseLocalNetwork() =
-    Build.VERSION.SDK_INT < 37 || granted(Manifest.permission.ACCESS_LOCAL_NETWORK)
-
 @Composable
 fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
-    val context = LocalContext.current
+    val platform = model.graph.platform
     var server by remember { mutableStateOf(existing ?: Server(UUID.randomUUID().toString(), Location.SMB, "", "")) }
     var port by remember { mutableStateOf(server.port.toString()) }
     val kept = remember { existing?.let { model.graph.servers.stored(it.id) } }
     var password by remember { mutableStateOf("") }
     var key by remember { mutableStateOf(kept?.privateKey.orEmpty()) }
     var more by remember { mutableStateOf(existing != null && (existing.domain.isNotEmpty() || existing.start.isNotEmpty())) }
-    var allowed by remember { mutableStateOf(context.canUseLocalNetwork()) }
+    val net = platform.localNetwork {}
+    val allowed = net.allowed
     var problem by remember { mutableStateOf<String?>(null) }
     val found = remember { mutableStateListOf<Found>() }
     val sftp = server.scheme == Location.SFTP
     val smb = server.scheme == Location.SMB
     val web = server.scheme == Location.FTP || server.scheme == Location.DAV
 
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = context.canUseLocalNetwork() }
-    val pickKey = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching {
-            val text = context.contentResolver.openInputStream(uri)!!.use { it.readAtMost(100_000) }.decodeToString()
-            require("PRIVATE KEY" in text)
-            key = text
-            problem = null
-        }.onFailure { problem = "That file is not a private key." }
+    val pickKey = platform.filePicker(100_000) { bytes ->
+        val text = bytes.decodeToString()
+        if ("PRIVATE KEY" in text) { key = text; problem = null } else problem = "That file is not a private key."
     }
     var scan by remember { mutableStateOf(0) }
     var looking by remember { mutableStateOf(false) }
     if (existing == null && allowed) LaunchedEffect(scan) {
         found.clear()
         looking = true
-        discover(context).collect { f ->
+        platform.discover().collect { f ->
             if (f == null) { looking = false; return@collect }
             // The same computer can turn up more than once. Keep the answer that knows its name.
             val i = found.indexOfFirst { it.scheme == f.scheme && (it.host == f.host || it.name.equals(f.name, true) && f.name != "Windows computer") }
@@ -153,7 +139,7 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                 }
                 if (!allowed) {
                     Text("Android asks before an app may reach devices on your own network. Without it, servers at home can’t be found or opened.", style = MaterialTheme.typography.bodySmall)
-                    TextButton({ ask.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) { Text("Allow local network") }
+                    TextButton({ net.ask() }) { Text("Allow local network") }
                 }
                 if (existing == null && allowed) {
                     val fitting = found.filter { it.scheme == server.scheme }.sortedBy { it.name.lowercase() }
@@ -191,7 +177,7 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
                     FilterChip(!server.useKey, { server = server.copy(useKey = false) }, { Text("Password") })
                     FilterChip(server.useKey, { server = server.copy(useKey = true) }, { Text("Private key") })
                 }
-                if (sftp && server.useKey) TextButton({ pickKey.launch(arrayOf("*/*")) }) { Text(if (key.isEmpty()) "Choose key file…" else "Key loaded. Choose another…") }
+                if (sftp && server.useKey) TextButton({ pickKey() }) { Text(if (key.isEmpty()) "Choose key file…" else "Key loaded. Choose another…") }
                 if (!server.isGuest) {
                     OutlinedTextField(
                         password, { password = it }, Modifier.fillMaxWidth(), label = { Text(if (server.useKey && sftp) "Passphrase, if the key has one" else "Password") }, singleLine = true,
@@ -249,7 +235,7 @@ fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Un
         }
         is SignInNeeded -> GoogleDialog(model, q.server, q.message, close)
         is HostKeyUnknown -> Ask(
-            "Is this your server?", if (q.server.scheme == Location.SFTP) "You are connecting to ${q.server.name} for the first time. Its fingerprint is:" else "No authority that Android knows vouches for the certificate of ${q.server.name}. That is usual for a server at home, but not for one on the internet. Its SHA-256 fingerprint is:", "Trust and connect", close,
+            "Is this your server?", if (q.server.scheme == Location.SFTP) "You are connecting to ${q.server.name} for the first time. Its fingerprint is:" else "No authority that ${model.graph.platform.name} knows vouches for the certificate of ${q.server.name}. That is usual for a server at home, but not for one on the internet. Its SHA-256 fingerprint is:", "Trust and connect", close,
             content = { Text(q.fingerprint, Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.Monospace); Text(if (q.server.scheme == Location.SFTP) "On the server, “ssh-keygen -lf” with its public key file shows the same text." else "The server’s settings, or a browser on a computer you trust, show the same text.", style = MaterialTheme.typography.bodySmall) },
         ) { model.graph.servers.trust(q.server, q.fingerprint); retry() }
         is HostKeyChanged -> {
@@ -275,7 +261,7 @@ fun ConnectionDialog(model: BrowserModel, q: ConnectionQuestion, retry: () -> Un
 }
 
 /** Keys are small. Whatever else was picked by mistake may not be. */
-internal fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
+fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
     val buffer = ByteArray(limit)
     var n = 0
     while (n < limit) {

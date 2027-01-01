@@ -1,7 +1,5 @@
 package org.folderworx.ui
 
-import android.app.Activity
-import android.content.ClipData
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +47,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -62,7 +59,7 @@ import org.folderworx.ops.Decision
 import org.folderworx.ops.JobState
 import org.folderworx.ops.RenamePlan
 import org.folderworx.ops.Resolution
-import org.folderworx.ops.TransferService
+import org.folderworx.ops.fraction
 import org.folderworx.ops.Work
 import org.folderworx.search.Age
 import org.folderworx.search.SizeRange
@@ -73,7 +70,7 @@ import org.folderworx.vfs.SortBy
 import java.security.MessageDigest
 
 @Composable
-fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
+fun Dialogs(model: BrowserModel, prefs: Prefs, shell: Shell) {
     val close = { model.dialog = null }
     when (val d = model.dialog) {
         null -> Unit
@@ -82,7 +79,7 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
         is Dialog.BatchRename -> BatchRenameDialog(model, d, close)
         is Dialog.ConfirmDelete -> DeleteDialog(model, d, close)
         is Dialog.Properties -> PropertiesDialog(model, d.entries, close)
-        is Dialog.OpenWith -> OpenWithDialog(model, d, activity, close)
+        is Dialog.OpenWith -> OpenWithDialog(model, d, shell, close)
         is Dialog.GoTo -> GoToDialog(model, d.text, close)
         is Dialog.ConfirmTransfer -> TransferDialog(model, d, close)
         Dialog.ViewOptions -> ViewDialog(model, close)
@@ -100,7 +97,7 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, activity: Activity) {
         }
         is Dialog.NewZip -> NameDialog("Compress ${items(d.entries.size)}", (d.entries.singleOrNull()?.location?.name?.substringBeforeLast('.')?.ifEmpty { null } ?: d.dir.name.ifEmpty { "Archive" }) + ".zip", "Create", true, close) { model.zip(d.entries, d.dir, it) }
         Dialog.CompareOptions -> CompareOptionsDialog(model, close)
-        Dialog.ConnectDevice -> DeviceDialog(model, close)
+        Dialog.ConnectDevice -> model.graph.platform.DeviceDialog(model, close)
         is Dialog.ForgetDevice -> Ask(
             "Forget “${model.graph.links.nameOf(d.id)}”?", "It can no longer open the files on this device. To connect again, both devices have to confirm a new code.", "Forget", close,
         ) { model.forgetDevice(d.id) }
@@ -217,7 +214,7 @@ private fun GoToDialog(model: BrowserModel, text: String, close: () -> Unit) {
         text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { close(); model.goTo(value.text) })) },
         confirmButton = { TextButton({ close(); model.goTo(value.text) }) { Text("Go") } },
         dismissButton = {
-            TextButton({ scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", value.text))); close() } }) { Text("Copy") }
+            TextButton({ scope.launch { clipboard.setClipEntry(model.graph.platform.clip(value.text)); close() } }) { Text("Copy") }
         },
     )
 }
@@ -252,14 +249,14 @@ private fun BatchRenameDialog(model: BrowserModel, d: Dialog.BatchRename, close:
 }
 
 @Composable
-private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, activity: Activity, close: () -> Unit) {
+private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, shell: Shell, close: () -> Unit) {
     var always by remember { mutableStateOf(false) }
     val ext = d.entry.extension
     AlertDialog(
         onDismissRequest = close, title = { Text("Open “${d.entry.name}” with") },
         text = {
             Column {
-                if (!d.entry.isDir) TextButton({ close(); model.openText(activity, d.entry); if (always && ext.isNotEmpty()) model.rememberBuiltIn(d.entry) }) { Text("FolderWorX text editor") }
+                if (!d.entry.isDir) TextButton({ close(); model.openText(shell, d.entry); if (always && ext.isNotEmpty()) model.rememberBuiltIn(d.entry) }) { Text("FolderWorX text editor") }
                 if (d.apps.isEmpty()) Text("No app on this device can open files.")
                 else if (d.anyType) Text("No app says it can open this type. One of these may still work.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -267,12 +264,12 @@ private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, activity: Ac
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 close()
-                                if (model.launch(activity, d.entry, app.component)) { if (always) model.rememberApp(d.entry, app.component) }
+                                if (model.launch(shell, d.entry, app.id)) { if (always) model.rememberApp(d.entry, app.id) }
                                 else model.say("${app.label} could not open this file.")
                             }.heightIn(min = 52.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Image(remember(app) { app.icon.toBitmap(96, 96).asImageBitmap() }, null, Modifier.size(36.dp))
+                            Image(app.icon, null, Modifier.size(36.dp))
                             Spacer(Modifier.width(14.dp))
                             Text(app.label, style = MaterialTheme.typography.bodyLarge)
                         }
@@ -449,7 +446,7 @@ private fun OperationsDialog(model: BrowserModel, close: () -> Unit) {
                         Text(j.title, style = MaterialTheme.typography.titleSmall)
                         if (j.active) {
                             val p = j.progress
-                            LinearProgressIndicator({ TransferService.fraction(p) / 1000f }, Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                            LinearProgressIndicator({ p.fraction / 1000f }, Modifier.fillMaxWidth().padding(vertical = 6.dp))
                             Text(
                                 listOfNotNull(
                                     if (p.totalBytes > 0) "${formatSize(p.bytes)} of ${formatSize(p.totalBytes)}" else null,
