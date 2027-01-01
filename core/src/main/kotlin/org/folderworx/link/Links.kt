@@ -400,8 +400,12 @@ try { connectNearby(k.id, if (k.address.isNotEmpty() && radio.exists && radio.is
             // A network that both are on already.
             val theirs = p.ask(Op.WAYS) { writeByte(SAME_NETWORK); writeInt(port()); val a = addresses(); writeByte(a.size); a.forEach { text(it) } }
             val port = theirs.readInt()
-            reachShared(p, List(theirs.readUnsignedByte()) { theirs.text() }, port)
+            val hosts = List(theirs.readUnsignedByte()) { theirs.text() }
+            // FolderWorX before 0.5.0 doesn't say. It only exists for Android.
+            val opens = theirs.available() == 0 || theirs.readBoolean()
+            reachShared(p, hosts, port)
             if (p.isFast || !p.isUp || sharedOnly) return
+            if (!opens && !direct.canOpen) return
             // Not without asking, if this takes the network away from something else.
             if (direct.isAllowed && !direct.mayStart(p.name)) return
             // Otherwise a private one between the two. Either may be the one that can open it.
@@ -428,11 +432,11 @@ try { connectNearby(k.id, if (k.address.isNotEmpty() && radio.exists && radio.is
             val hosts = List(i.readUnsignedByte()) { i.text() }
             // Some networks let connections through in one direction only.
             work.execute { Thread.sleep(700); reachShared(p, hosts, port) }
-            bytes { writeInt(port()); val a = addresses(); writeByte(a.size); a.forEach { text(it) } }
+            bytes { writeInt(port()); val a = addresses(); writeByte(a.size); a.forEach { text(it) }; writeBoolean(direct.isAllowed && direct.canOpen) }
         }
         JOIN_MINE -> {
             val name = i.text(); val password = i.text(); val address = i.text(); val port = i.readInt()
-            if (direct.isAllowed && direct.join(name, password)) reach(p, listOf(address), port, 5000)
+            if (direct.isAllowed && direct.mayStart(p.name) && direct.join(name, password)) reach(p, listOf(address), port, 5000)
             if (!p.isFast) direct.leave()
             ByteArray(0)
         }

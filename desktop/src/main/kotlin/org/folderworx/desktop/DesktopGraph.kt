@@ -51,7 +51,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val drive = DriveFileSystem(servers, temp)
     override val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
         .register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.GDRIVE, drive)
-    val radio = LinuxRadio()
+    val radio: LinuxRadio = LinuxRadio(File(data, "bluetooth")) { address -> links.expecting || links.known.value.any { it.address.equals(address, true) } }
     private val lan = if (connects) DesktopLan() else null
     private val linkHome = DesktopLinkHome(File(data, "identity"), vault)
     val keepsRunning get() = linkHome.staysOn

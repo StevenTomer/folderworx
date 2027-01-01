@@ -4,6 +4,8 @@ import com.sun.jna.LastErrorException
 import com.sun.jna.Library
 import com.sun.jna.Native
 import org.folderworx.desktop.dbus.Adapter
+import org.folderworx.desktop.dbus.Agent
+import org.folderworx.desktop.dbus.AgentManager
 import org.folderworx.desktop.dbus.BluezDevice
 import org.folderworx.desktop.dbus.Profile
 import org.folderworx.desktop.dbus.ProfileManager
@@ -15,10 +17,13 @@ import org.folderworx.link.StreamSocket
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.FileDescriptor
 import org.freedesktop.dbus.connections.impl.DBusConnection
+import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.exceptions.DBusExecutionException
 import org.freedesktop.dbus.interfaces.ObjectManager
 import org.freedesktop.dbus.types.UInt16
+import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -81,7 +86,12 @@ private fun streams(fd: Int, after: () -> Unit = {}): Socket {
 }
 
 /** Bluetooth through BlueZ, which every Linux desktop uses. */
-class LinuxRadio : Radio {
+class LinuxRadio(
+    /** Remembers whose keys have to go, even after a crash. */
+    private val notes: File? = null,
+    /** Whether the device with this address may connect now. */
+    private val welcome: (address: String) -> Boolean = { false },
+) : Radio {
     class Near(val name: String, val address: String)
     private class State(val adapter: String? = null, val on: Boolean = false, val name: String? = null)
 
@@ -111,9 +121,37 @@ class LinuxRadio : Radio {
     private fun addressOf(path: String) = path.substringAfterLast("/dev_").replace('_', ':')
     override fun nameOf(address: String): String? = runCatching { bus.get(BLUEZ, pathOf(address), "org.bluez.Device1", "Alias")?.toString() }.getOrNull()
 
-    /** The two sides agree on a temporary key. If only one keeps it, the next connection fails. What the person has paired is left alone. */
-    private fun forgetKey(device: String) {
-        runCatching { if (bus.get(BLUEZ, device, "org.bluez.Device1", "Paired") != true || bus.get(BLUEZ, device, "org.bluez.Device1", "Bonded") == false) bus.now.getRemoteObject(BLUEZ, device.substringBeforeLast('/'), Adapter::class.java).RemoveDevice(DBusPath(device)) }
+    /*
+     * The two sides agree on a key for each connection. If only one of them keeps it, BlueZ silently refuses every
+     * later connection. So the keys that come from here are removed again. What the person has paired is left alone.
+     */
+    private val ours = HashSet<String>().apply { runCatching { notes?.readLines()?.let(::addAll) } }
+    /** With a connection right now. */
+    private val live = HashSet<String>()
+    private var theirs = emptySet<String>()
+    private fun note() { runCatching { notes?.writeText(ours.joinToString("\n")) } }
+
+    private fun paired() = devices().entries.mapNotNull { (p, t) -> t["org.bluez.Device1"]?.takeIf { plain(it["Paired"]) == true }?.let { p.path to it } }.toMap()
+
+    /** What is paired before anything here is connected is the person's. */
+    private fun lookAtKeys() = synchronized(ours) {
+        (ours - live).forEach(::forgetKey)
+        theirs = runCatching { paired().keys - live }.getOrDefault(emptySet())
+    }
+
+    private fun isTheirs(device: String) = device in theirs || runCatching { bus.get(BLUEZ, device, "org.bluez.Device1", "Trusted") == true }.getOrDefault(false)
+
+    private fun connected(device: String) = synchronized(ours) { live += device; if (!isTheirs(device) && ours.add(device)) note() }
+
+    private fun forgetKey(device: String) = synchronized(ours) {
+        live -= device
+        if (!isTheirs(device)) runCatching { bus.now.getRemoteObject(BLUEZ, device.substringBeforeLast('/'), Adapter::class.java).RemoveDevice(DBusPath(device)) }
+        if (ours.remove(device)) note()
+    }
+
+    /** Attempts that broke off after agreeing on a key leave one behind, too. */
+    private fun forgetBroken() = runCatching {
+        for ((path, d) in paired()) if (path !in live && plain(d["Connected"]) != true && (plain(d["UUIDs"]) as? Collection<*>)?.any { it.toString().equals(Links.SERVICE.toString(), true) } == true) forgetKey(path)
     }
 
     // The service that other devices connect to
@@ -129,6 +167,7 @@ class LinuxRadio : Radio {
         override fun Release() { synchronized(this@LinuxRadio) { registeredOn = null } }
         override fun RequestDisconnection(device: DBusPath) = Unit
         override fun NewConnection(device: DBusPath, fd: FileDescriptor, properties: Map<String, Variant<*>>) {
+            connected(device.path)
             val s = streams(c.dup(fd.intFileDescriptor)) { forgetKey(device.path) }
             val call = calls.remove(device.path)
             val v = visitors
@@ -136,12 +175,38 @@ class LinuxRadio : Radio {
         }
     }
 
+    /**
+     * Two devices always agree on a temporary key, and BlueZ asks an agent about that. Desktops have one.
+     * This is for systems without: it only lets those in who may use FolderWorX, and only for that.
+     */
+    private val agent = object : Agent {
+        private fun no(): Nothing = throw DBusExecutionException("Not for FolderWorX")
+        private fun only(device: DBusPath) { if (!welcome(addressOf(device.path))) no() }
+        override fun getObjectPath() = AGENT
+        override fun isRemote() = false
+        override fun Release() = Unit
+        override fun RequestPinCode(device: DBusPath) = no()
+        override fun DisplayPinCode(device: DBusPath, code: String) = no()
+        override fun RequestPasskey(device: DBusPath) = no()
+        override fun DisplayPasskey(device: DBusPath, key: UInt32, entered: UInt16) = no()
+        override fun RequestConfirmation(device: DBusPath, key: UInt32) = only(device)
+        override fun RequestAuthorization(device: DBusPath) = only(device)
+        override fun AuthorizeService(device: DBusPath, uuid: String) = if (uuid.equals(Links.SERVICE.toString(), true)) only(device) else no()
+        override fun Cancel() = Unit
+    }
+
+    /** BlueZ doesn't tell. These are the programs that bring one: GNOME, KDE, elementary, and Blueman for most others. */
+    private fun desktopHasAgent() = runCatching {
+        DBusConnectionBuilder.forSessionBus().withShared(false).build().use { it.names.any { n -> n in AGENTS } }
+    }.getOrDefault(false)
+
     /** Other devices only find the service while somebody here uses it. */
     @Synchronized
     private fun begin() {
         users++
         val b = bus.now
         if (registeredOn === b) return
+        lookAtKeys()
         try {
             if (registeredOn == null) runCatching { b.unExportObject(PROFILE) }
             b.exportObject(PROFILE, profile)
@@ -151,6 +216,11 @@ class LinuxRadio : Radio {
                 mapOf("Name" to Variant("FolderWorX"), "RequireAuthentication" to Variant(false), "RequireAuthorization" to Variant(false), "Channel" to Variant(UInt16(22))),
             )
             registeredOn = b
+            runCatching { b.unExportObject(AGENT) }
+            if (!desktopHasAgent()) runCatching {
+                b.exportObject(AGENT, agent)
+                b.getRemoteObject(BLUEZ, "/org/bluez", AgentManager::class.java).run { RegisterAgent(DBusPath(AGENT), "NoInputNoOutput"); RequestDefaultAgent(DBusPath(AGENT)) }
+            }
         } catch (e: Exception) {
             users--
             throw IOException("Bluetooth is not ready: ${words(e)}", e)
@@ -161,7 +231,8 @@ class LinuxRadio : Radio {
     private fun end() {
         if (--users > 0) return
         users = 0
-        registeredOn?.let { b -> runCatching { b.getRemoteObject(BLUEZ, "/org/bluez", ProfileManager::class.java).UnregisterProfile(DBusPath(PROFILE)) }; runCatching { b.unExportObject(PROFILE) } }
+        registeredOn?.let { b -> runCatching { b.getRemoteObject(BLUEZ, "/org/bluez", ProfileManager::class.java).UnregisterProfile(DBusPath(PROFILE)) }; runCatching { b.unExportObject(PROFILE) }
+            runCatching { b.getRemoteObject(BLUEZ, "/org/bluez", AgentManager::class.java).UnregisterAgent(DBusPath(AGENT)) }; runCatching { b.unExportObject(AGENT) } }
         registeredOn = null
     }
 
@@ -170,6 +241,8 @@ class LinuxRadio : Radio {
         begin()
         val queue = LinkedBlockingQueue<RadioConnection>()
         visitors = queue
+        // BlueZ refuses even the temporary key if this is off. It is on by default, but some tools leave it off.
+        val open = state.adapter?.takeIf { runCatching { bus.get(BLUEZ, it, "org.bluez.Adapter1", "Pairable") == false && bus.set(BLUEZ, it, "org.bluez.Adapter1", "Pairable", true).let { true } }.getOrDefault(false) }
         return object : RadioDoor {
             @Volatile private var closed = false
             override fun accept(): RadioConnection {
@@ -177,6 +250,7 @@ class LinuxRadio : Radio {
                     queue.poll(5, TimeUnit.SECONDS)?.let { return it }
                     // Switched off, or BlueZ has been started again: begin anew.
                     refresh()
+                    forgetBroken()
                     if (!isOn || synchronized(this@LinuxRadio) { registeredOn } !== bus.now) throw IOException("Bluetooth has gone away.")
                 }
                 throw IOException("Closed")
@@ -185,6 +259,7 @@ class LinuxRadio : Radio {
                 if (closed) return
                 closed = true
                 if (visitors === queue) visitors = null
+                if (open != null) runCatching { bus.set(BLUEZ, open, "org.bluez.Adapter1", "Pairable", false) }
                 queue.forEach { it.socket.close() }
                 end()
             }
@@ -229,6 +304,7 @@ class LinuxRadio : Radio {
         val channel = channel(address)
         val fd = c.socket(31, 1, 3)
         try { c.connect(fd, byteArrayOf(31, 0) + little(address) + channel.toByte() + 0, 10) } catch (e: LastErrorException) { c.close(fd); throw IOException("The device did not answer (${e.errorCode}).") }
+        connected(pathOf(address))
         return streams(fd) { forgetKey(pathOf(address)) }
     }
 
@@ -283,5 +359,8 @@ class LinuxRadio : Radio {
         }
     }
 
-    private companion object { const val BLUEZ = "org.bluez"; const val PROFILE = "/org/folderworx/link" }
+    private companion object {
+        const val BLUEZ = "org.bluez"; const val PROFILE = "/org/folderworx/link"; const val AGENT = "/org/folderworx/agent"
+        val AGENTS = setOf("org.gnome.Shell", "org.kde.kded6", "org.kde.kded5", "org.blueman.Applet", "io.elementary.bluetooth")
+    }
 }

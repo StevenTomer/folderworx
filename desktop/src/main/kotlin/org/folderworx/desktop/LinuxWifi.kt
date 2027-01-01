@@ -3,6 +3,7 @@ package org.folderworx.desktop
 import org.folderworx.desktop.dbus.NetworkManager
 import org.folderworx.desktop.dbus.NetworkSettings
 import org.folderworx.desktop.dbus.SavedConnection
+import org.folderworx.desktop.dbus.Wireless
 import org.folderworx.link.PrivateWifi
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.exceptions.DBusExecutionException
@@ -34,6 +35,7 @@ class LinuxWifi(
         ask(bus.get(NM, current.path, "$NM.Connection.Active", "Id").toString(), device)
     }.getOrDefault(false)
 
+    override val canOpen get() = false
     /** Phones can do that, and their network is the one that both use. */
     override fun open(): PrivateWifi.Group? = null
 
@@ -47,8 +49,29 @@ class LinuxWifi(
         false
     }
 
+    /** Looks for a network while still on the other one: joining one that was just seen is a matter of a second. */
+    private fun find(device: String, name: String): DBusPath? {
+        val w = bus.now.getRemoteObject(NM, device, Wireless::class.java)
+        val end = System.nanoTime() + 12_000_000_000
+        var next = 0L
+        while (System.nanoTime() < end) {
+            // Refused while another scan is going on.
+            if (System.nanoTime() >= next) { next = System.nanoTime() + 3_000_000_000; runCatching { w.RequestScan(mapOf("ssids" to Variant(listOf(name.toByteArray().toList()), "aay"))) } }
+            runCatching { w.GetAllAccessPoints().firstOrNull { p -> runCatching { text(bus.get(NM, p.path, "$NM.AccessPoint", "Ssid")) == name }.getOrDefault(false) } }.getOrNull()?.let { return it }
+            Thread.sleep(250)
+        }
+        return null
+    }
+
+    private fun text(bytes: Any?) = when (bytes) {
+        is ByteArray -> bytes
+        is Collection<*> -> ByteArray(bytes.size).also { b -> bytes.forEachIndexed { i, x -> b[i] = (x as Number).toByte() } }
+        else -> ByteArray(0)
+    }.decodeToString()
+
     private fun connect(name: String, password: String) {
         val device = device()!!
+        var point = find(device, name)
         before = active(device)?.let { bus.get(NM, it.path, "$NM.Connection.Active", "Connection") as? DBusPath }
         val settings = mapOf<String, Map<String, Variant<*>>>(
             "connection" to mapOf("id" to Variant(ID), "uuid" to Variant(UUID.randomUUID().toString()), "type" to Variant("802-11-wireless"), "autoconnect" to Variant(false)),
@@ -62,7 +85,7 @@ class LinuxWifi(
         mine = bus.now.getRemoteObject(NM, "$ROOT/Settings", NetworkSettings::class.java).AddConnectionUnsaved(settings)
         // A network that has only just been opened may not have been seen yet.
         repeat(3) {
-            val a = try { manager.ActivateConnection(mine!!, DBusPath(device), DBusPath("/")) } catch (_: DBusExecutionException) { Thread.sleep(3000); return@repeat }
+            val a = try { manager.ActivateConnection(mine!!, DBusPath(device), point ?: DBusPath("/")) } catch (_: DBusExecutionException) { point = null; Thread.sleep(3000); return@repeat }
             val end = System.nanoTime() + 40_000_000_000
             while (System.nanoTime() < end) {
                 val state = runCatching { (bus.get(NM, a.path, "$NM.Connection.Active", "State") as Number).toInt() }.getOrDefault(4)
