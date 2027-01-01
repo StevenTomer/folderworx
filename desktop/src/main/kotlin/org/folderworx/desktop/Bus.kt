@@ -28,3 +28,9 @@ internal fun words(e: Throwable) = (e.message ?: e.javaClass.simpleName).take(20
 private fun connect(b: DBusConnectionBuilder): DBusConnection = b.withShared(false).transportConfig().withTimeout(1000).back().build()
 /** The bus of this person's desktop. */
 internal fun sessionBus(): DBusConnection = connect(DBusConnectionBuilder.forSessionBus())
+
+/** The names of all programs on this bus. The connection's own "names" are only those of this app. */
+internal fun DBusConnection.running(): Set<String> = ask().ListNames().toSet()
+/** The names of those that start when somebody asks for them. */
+internal fun DBusConnection.startable(): Set<String> = ask().ListActivatableNames().toSet()
+private fun DBusConnection.ask() = getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", org.freedesktop.dbus.interfaces.DBus::class.java)

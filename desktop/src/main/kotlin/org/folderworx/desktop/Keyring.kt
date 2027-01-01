@@ -20,10 +20,17 @@ class Keyring(private val connect: () -> DBusConnection = { sessionBus() }) {
     @Volatile private var key: ByteArray? = null
     private var refused = 0L
 
-    /** Whether there is one at all. It may only start when somebody asks for it. */
-    val exists by lazy {
-        runCatching { connect().use { c -> SERVICE in c.names || SERVICE in c.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", org.freedesktop.dbus.interfaces.DBus::class.java).ListActivatableNames() } }.getOrDefault(false)
+    /** The name it answers to, or null if there is none. It may only start when somebody asks for it. KDE's has a name of its own, unless it runs already. */
+    private val name: String? by lazy {
+        runCatching { connect().use { c ->
+            val there = c.running() + c.startable()
+            listOf("org.freedesktop.secrets", "org.kde.secretservicecompat").firstOrNull { it in there }
+        } }.getOrNull()
     }
+    private val service get() = name!!
+
+    /** Whether there is one at all. */
+    val exists get() = name != null
 
     /**
      * The key. Null if there is no password store, or, unless [make] is set, no key in it.
@@ -46,33 +53,34 @@ class Keyring(private val connect: () -> DBusConnection = { sessionBus() }) {
     }
 
     private fun find(c: DBusConnection, make: Boolean): ByteArray? {
-        val service = c.getRemoteObject(SERVICE, ROOT, SecretService::class.java)
+        val store = c.getRemoteObject(service, ROOT, SecretService::class.java)
         // Nothing is encrypted on the way, as on this computer only the same person could listen, who can also just ask.
-        val session = service.OpenSession("plain", Variant("")).two
-        val found = service.SearchItems(ABOUT)
-        val item = found.one.firstOrNull() ?: found.two.firstOrNull()?.also { unlock(c, service, it) }
-        if (item != null) return c.getRemoteObject(SERVICE, item.path, SecretItem::class.java).GetSecret(session).value.toByteArray().takeIf { it.size == 32 } ?: throw VaultLocked("The key of FolderWorX in the password store is damaged.")
+        val session = store.OpenSession("plain", Variant("")).two
+        val found = store.SearchItems(ABOUT)
+        val item = found.one.firstOrNull() ?: found.two.firstOrNull()?.also { unlock(c, store, it) }
+        if (item != null) return c.getRemoteObject(service, item.path, SecretItem::class.java).GetSecret(session).value.toByteArray().takeIf { it.size == 32 } ?: throw VaultLocked("The key of FolderWorX in the password store is damaged.")
         if (!make) return null
-        var at = service.ReadAlias("default").path
+        var at = store.ReadAlias("default").path
         if (at == NOWHERE) {
-            val made = service.CreateCollection(mapOf("org.freedesktop.Secret.Collection.Label" to Variant("Login")), "default")
+            // Under these names, the desktop opens it by itself when somebody logs in.
+            val made = store.CreateCollection(mapOf("org.freedesktop.Secret.Collection.Label" to Variant(if ("org.kde.secretservicecompat" in c.running()) "kdewallet" else "Login")), "default")
             at = if (made.one.path != NOWHERE) made.one.path else (prompt(c, made.two.path) as? DBusPath)?.path ?: throw VaultLocked("The password store was not set up.")
         }
-        unlock(c, service, DBusPath(at))
+        unlock(c, store, DBusPath(at))
         val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val made = c.getRemoteObject(SERVICE, at, SecretCollection::class.java).CreateItem(
+        val made = c.getRemoteObject(service, at, SecretCollection::class.java).CreateItem(
             mapOf("org.freedesktop.Secret.Item.Label" to Variant("FolderWorX"), "org.freedesktop.Secret.Item.Attributes" to Variant(ABOUT, "a{ss}")),
             Secret(session, emptyList(), fresh.toList(), "application/octet-stream"), true,
         )
         if (made.two.path != NOWHERE) prompt(c, made.two.path)
         // Only what can be read back is good for sealing anything with.
-        val there = service.SearchItems(ABOUT).one.firstOrNull() ?: throw VaultLocked("The password store did not take the key.")
-        if (!c.getRemoteObject(SERVICE, there.path, SecretItem::class.java).GetSecret(session).value.toByteArray().contentEquals(fresh)) throw VaultLocked("The password store did not take the key.")
+        val there = store.SearchItems(ABOUT).one.firstOrNull() ?: throw VaultLocked("The password store did not take the key.")
+        if (!c.getRemoteObject(service, there.path, SecretItem::class.java).GetSecret(session).value.toByteArray().contentEquals(fresh)) throw VaultLocked("The password store did not take the key.")
         return fresh
     }
 
-    private fun unlock(c: DBusConnection, service: SecretService, what: DBusPath) {
-        val p = service.Unlock(listOf(what)).two.path
+    private fun unlock(c: DBusConnection, store: SecretService, what: DBusPath) {
+        val p = store.Unlock(listOf(what)).two.path
         if (p != NOWHERE) prompt(c, p)
     }
 
@@ -82,7 +90,7 @@ class Keyring(private val connect: () -> DBusConnection = { sessionBus() }) {
         c.addSigHandler(SecretPrompt.Completed::class.java) { s ->
             if (s.path == path) if (s.dismissed) done.completeExceptionally(VaultLocked(LOCKED)) else done.complete(plain(s.result))
         }.use {
-            val p = c.getRemoteObject(SERVICE, path, SecretPrompt::class.java)
+            val p = c.getRemoteObject(service, path, SecretPrompt::class.java)
             p.Prompt("")
             return try { done.get(3, TimeUnit.MINUTES) } catch (e: java.util.concurrent.ExecutionException) { throw e.cause!! } catch (_: java.util.concurrent.TimeoutException) {
                 runCatching { p.Dismiss() }
@@ -92,7 +100,6 @@ class Keyring(private val connect: () -> DBusConnection = { sessionBus() }) {
     }
 
     private companion object {
-        const val SERVICE = "org.freedesktop.secrets"
         const val ROOT = "/org/freedesktop/secrets"
         const val NOWHERE = "/"
         const val LOCKED = "The password store of this computer is locked."

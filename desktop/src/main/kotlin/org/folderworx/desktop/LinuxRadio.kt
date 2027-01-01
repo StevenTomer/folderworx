@@ -195,9 +195,7 @@ class LinuxRadio(
     }
 
     /** BlueZ doesn't tell. These are the programs that bring one: GNOME, KDE, elementary, and Blueman for most others. */
-    private fun desktopHasAgent() = runCatching {
-        sessionBus().use { it.names.any { n -> n in AGENTS } }
-    }.getOrDefault(false)
+    private fun desktopHasAgent() = runCatching { sessionBus().use(::hasAgent) }.getOrDefault(false)
 
     /** Other devices only find the service while somebody here uses it. */
     @Synchronized
@@ -358,8 +356,9 @@ class LinuxRadio(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val BLUEZ = "org.bluez"; const val PROFILE = "/org/folderworx/link"; const val AGENT = "/org/folderworx/agent"
-        val AGENTS = setOf("org.gnome.Shell", "org.kde.kded6", "org.kde.kded5", "org.blueman.Applet", "io.elementary.bluetooth")
+        fun hasAgent(c: DBusConnection) = c.running().any { it in AGENTS }
+        private val AGENTS = setOf("org.gnome.Shell", "org.kde.kded6", "org.kde.kded5", "org.blueman.Applet", "io.elementary.bluetooth")
     }
 }
