@@ -12,6 +12,11 @@ class ArchiveHeader(
     val size: Long, val modified: Long, val encrypted: Boolean,
     /** Encrypted in a way the library can't undo. */
     val sealed: Boolean,
+    /** Where a link leads. */
+    val link: String? = null,
+    /** Another file in the archive that holds the content of this one as well. */
+    val sameAs: String? = null,
+    val isProgram: Boolean = false,
 )
 
 /** Goes through an archive once, from the first file to the last. */

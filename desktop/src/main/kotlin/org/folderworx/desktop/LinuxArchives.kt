@@ -38,6 +38,11 @@ private interface LibArchive : Library {
     fun archive_format(a: Pointer): Int
     fun archive_entry_pathname(e: Pointer): Pointer?
     fun archive_entry_pathname_utf8(e: Pointer): Pointer?
+    fun archive_entry_symlink(e: Pointer): Pointer?
+    fun archive_entry_symlink_utf8(e: Pointer): Pointer?
+    fun archive_entry_hardlink(e: Pointer): Pointer?
+    fun archive_entry_hardlink_utf8(e: Pointer): Pointer?
+    fun archive_entry_perm(e: Pointer): Int
     fun archive_entry_filetype(e: Pointer): Int
     fun archive_entry_size(e: Pointer): Long
     fun archive_entry_size_is_set(e: Pointer): Int
@@ -116,6 +121,9 @@ object LinuxArchives : ArchiveLibrary {
                 if (lib.archive_entry_mtime_is_set(entry) != 0) lib.archive_entry_mtime(entry) * 1000 else 0, encrypted,
                 // libarchive can only decrypt ZIP.
                 encrypted && lib.archive_format(a) and 0xff0000 != ZIP,
+                (text(lib.archive_entry_symlink_utf8(entry)) ?: text(lib.archive_entry_symlink(entry)))?.decodeToString(),
+                (text(lib.archive_entry_hardlink_utf8(entry)) ?: text(lib.archive_entry_hardlink(entry)))?.decodeToString(),
+                type != DIR && lib.archive_entry_perm(entry) and 0b001_001_001 != 0,
             )
         }
 

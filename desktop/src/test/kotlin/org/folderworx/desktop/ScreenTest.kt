@@ -114,6 +114,8 @@ class ScreenTest {
         assertTrue(ui { text("Cut") != null && text("Share") == null })
         click(Offset(1100f, 650f)); assertTrue(ui { text("Cut") == null })
         ui { model.pane.selection = emptySet() }; settle(); click("lease.pdf", button = PointerButton.Secondary); assertEquals(listOf("lease.pdf"), chosen); shot("menu-one"); click(Offset(1100f, 650f))
+        click("lease.pdf", button = PointerButton.Secondary); key(Key.Delete); assertTrue("keys are not for what is behind a menu", ui { model.dialog == null })
+        key(Key.Escape); assertTrue("Escape closes the menu", ui { text("Cut") == null }); assertEquals("and only that", listOf("lease.pdf"), chosen)
         click(Offset(1100f, 650f), button = PointerButton.Secondary); shot("menu-folder"); assertTrue(ui { text("Folder properties") != null }); click(Offset(1100f, 690f))
         assertEquals("one click does not open", "", folder)
         click(ui { nodes().last { words(it) == "Documents" } .boundsInRoot.center }, times = 2)

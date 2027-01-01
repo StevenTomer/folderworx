@@ -5,6 +5,7 @@ import org.folderworx.integration.Mime
 import org.folderworx.ui.AppChoice
 import org.folderworx.ui.Opener
 import org.folderworx.vfs.Entry
+import org.folderworx.vfs.FileKind
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -144,7 +145,8 @@ class XdgApps : Opener {
         return out.toList()
     }
 
-    fun typeOf(e: Entry) = if (e.isDir) "inode/directory" else Mime.of(e.location.name)
+    /** Texts that the system has no name for, such as "README", are still texts. */
+    fun typeOf(e: Entry) = if (e.isDir) "inode/directory" else Mime.of(e.location.name).let { if (it == "application/octet-stream" && FileKind.of(e) == FileKind.TEXT) "text/plain" else it }
 
     override fun choices(e: Entry, anyType: Boolean): List<AppChoice> {
         val l = if (anyType) known().apps.values.filter { it.shown && it.types.isNotEmpty() }.sortedBy { it.name.lowercase() } else fitting(typeOf(e))
@@ -157,8 +159,6 @@ class XdgApps : Opener {
         if (type == "application/octet-stream") return null
         return XdgTypes.family(type).firstNotNullOfOrNull { t -> k.defaults[t]?.firstOrNull { it in k.apps } } ?: fitting(type).firstOrNull()?.id
     }
-
-    fun textEditor(): String? = known().defaults["text/plain"]?.firstOrNull { app(it) != null } ?: fitting("text/plain").firstOrNull()?.id
 
     /** False if the program is gone or does not start. */
     fun start(id: String, path: String): Boolean {

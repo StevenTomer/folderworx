@@ -501,7 +501,8 @@ private fun FilterChips(model: BrowserModel, pane: PaneModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         FilterChip(f.age != null || f.size != null, { model.dialog = Dialog.Filters }, { Icon(Icons.Default.Tune, "Date and size", Modifier.size(18.dp)) })
         listOf(f.age?.label, f.size?.label).filterNotNull().forEach { t -> Text(t, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
-        for (k in FileKind.filters) FilterChip(f.kind == k, { pane.changeFilter(f.copy(kind = if (f.kind == k) null else k)) }, { Text(k.label) })
+        // Android apps are nothing to look for on a PC.
+        for (k in FileKind.filters) if (k != FileKind.APK || !LocalPlatform.current.hasMouse) FilterChip(f.kind == k, { pane.changeFilter(f.copy(kind = if (f.kind == k) null else k)) }, { Text(k.label) })
     }
 }
 
@@ -542,11 +543,11 @@ fun RowScope.BarButton(icon: ImageVector, label: String, enabled: Boolean = true
 }
 
 @Composable
-private fun RowScope.MoreMenu(content: @Composable (close: () -> Unit) -> Unit) {
+private fun RowScope.MoreMenu(model: BrowserModel, content: @Composable (close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.weight(1f)) {
         Row { BarButton(Icons.Default.MoreVert, "More") { open = true } }
-        DropdownMenu(open, { open = false }) { content { open = false } }
+        DropdownMenu(open, { open = false }) { MenuIsOpen(model) { open = false }; content { open = false } }
     }
 }
 
@@ -560,7 +561,7 @@ private fun NormalBar(model: BrowserModel, prefs: Prefs) = Row(Modifier.fillMaxW
     BarButton(Icons.AutoMirrored.Filled.Sort, "Sort", folder != null) { model.dialog = Dialog.ViewOptions }
     val next = Layout.entries[(pane.view.layout.ordinal + 1) % Layout.entries.size]
     BarButton(Icons.Default.ViewModule, "View", folder != null) { pane.changeView(pane.view.copy(layout = next)) }
-    MoreMenu { close ->
+    MoreMenu(model) { close ->
         @Composable
         fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, enabled = enabled)
         entry("Select all", pane.visible().isNotEmpty()) { pane.selectAll() }
@@ -597,7 +598,7 @@ private fun SelectionBar(model: BrowserModel, shell: Shell, favorites: List<Loca
     BarButton(Icons.AutoMirrored.Filled.DriveFileMove, "Move", writable) { model.clip(true) }
     BarButton(Icons.Default.DriveFileRenameOutline, "Rename", writable) { model.askRename() }
     BarButton(Icons.Default.Delete, "Delete", writable) { model.askDelete(s) }
-    MoreMenu { close ->
+    MoreMenu(model) { close ->
         @Composable
         fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, enabled = enabled)
         entry("Open with…", s.size == 1 && files) { model.chooseApp(s[0]) }
@@ -631,7 +632,7 @@ private fun TwoPaneBar(model: BrowserModel, shell: Shell) = Row(Modifier.fillMax
     BarButton(Icons.Default.CreateNewFolder, "New", pane.folder != null) { pane.folder?.let { model.dialog = Dialog.NewItem(it) } }
     BarButton(Icons.Default.Delete, "Delete", writable) { model.askDelete(s) }
     BarButton(Icons.Default.SwapHoriz, "Swap") { model.swapPanes() }
-    MoreMenu { close ->
+    MoreMenu(model) { close ->
         @Composable
         fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, enabled = enabled)
         entry("Compare and sync…", pane.folder != null && target != null && pane.folder != target) { model.dialog = Dialog.CompareOptions }

@@ -85,6 +85,8 @@ object AndroidArchives : ArchiveLibrary {
                     if (ArchiveEntry.mtimeIsSet(e)) ArchiveEntry.mtime(e) * 1000 else 0, encrypted,
                     // libarchive can only decrypt ZIP.
                     encrypted && Archive.format(a) and Archive.FORMAT_BASE_MASK != Archive.FORMAT_ZIP,
+                    ArchiveEntry.symlinkUtf8(e) ?: ArchiveEntry.symlink(e)?.decodeToString(),
+                    ArchiveEntry.hardlinkUtf8(e) ?: ArchiveEntry.hardlink(e)?.decodeToString(),
                 )
             }
         } catch (e: Exception) {

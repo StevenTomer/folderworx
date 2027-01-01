@@ -19,14 +19,32 @@ class LinuxFileSystem(private val mounts: () -> List<Mount> = { Mount.all() }) :
     }
 
     override fun copyLink(from: Location, to: Location): Boolean {
+        link(to, Files.readSymbolicLink(path(from)), from.name)
+        return true
+    }
+
+    override fun makeLink(at: Location, target: String): Boolean {
+        link(at, java.nio.file.Path.of(target), at.name)
+        return true
+    }
+
+    private fun link(to: Location, target: java.nio.file.Path, name: String) {
         try {
-            Files.createSymbolicLink(path(to), Files.readSymbolicLink(path(from)))
+            Files.createSymbolicLink(path(to), target)
         } catch (e: UnsupportedOperationException) {
             throw IOException("Links can’t be stored there.", e)
         } catch (e: java.nio.file.FileSystemException) {
-            throw IOException("The link “${from.name}” could not be copied there.", e)
+            throw IOException("The link “$name” could not be copied there.", e)
         }
-        return true
+    }
+
+    override fun isProgram(location: Location) = runCatching { PosixFilePermission.OWNER_EXECUTE in Files.getPosixFilePermissions(path(location)) }.getOrDefault(false)
+
+    /** Whoever may read it may run it, as with any newly made program. */
+    override fun makeProgram(location: Location) {
+        val now = Files.getPosixFilePermissions(path(location))
+        val run = mapOf(PosixFilePermission.OWNER_READ to PosixFilePermission.OWNER_EXECUTE, PosixFilePermission.GROUP_READ to PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_READ to PosixFilePermission.OTHERS_EXECUTE)
+        Files.setPosixFilePermissions(path(location), now + now.mapNotNull { run[it] })
     }
 
     private class Known(val at: Long, val places: Set<String>)

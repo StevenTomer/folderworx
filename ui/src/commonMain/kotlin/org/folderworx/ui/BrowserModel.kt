@@ -92,7 +92,9 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     /** Puts the keyboard into the search field at once, so that the letter that started it goes there. */
     var searchNow: () -> Unit = {}
     /** Something else is on top of the files. */
-    val covered get() = dialog != null || settings || usageAt != null || comparing != null || graph.jobs.question.value != null
+    /** Set while a menu is open: closes it. */
+    var closeMenu by mutableStateOf<(() -> Unit)?>(null)
+    val covered get() = closeMenu != null || dialog != null || settings || usageAt != null || comparing != null || graph.jobs.question.value != null
     val messages = MutableSharedFlow<Message>(extraBufferCapacity = 8)
 
     val pane: PaneModel get() = second?.takeIf { secondActive } ?: tabs[tab]
@@ -257,7 +259,7 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
         if (saved != null && saved != BUILT_IN) {
             if (launch(shell, e, saved)) return
         }
-        if (saved == BUILT_IN || saved == null && FileKind.of(e) == FileKind.TEXT) return openText(shell, e)
+        if (graph.platform.hasTextEditor && (saved == BUILT_IN || saved == null && FileKind.of(e) == FileKind.TEXT)) return openText(shell, e)
         val default = withContext(Dispatchers.IO) { graph.opener.systemDefault(e) }
         if (default != null && launch(shell, e, default)) return
         val apps = withContext(Dispatchers.IO) { graph.opener.choices(e) }

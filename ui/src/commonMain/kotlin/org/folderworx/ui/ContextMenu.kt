@@ -8,6 +8,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +25,13 @@ import org.folderworx.data.Prefs
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
 
+/** As long as a menu is there, keys are not for what lies behind it. */
+@Composable
+fun MenuIsOpen(model: BrowserModel, close: () -> Unit) = DisposableEffect(model) {
+    model.closeMenu = close
+    onDispose { model.closeMenu = null }
+}
+
 /** What the right mouse button shows, for the selected files or for the folder itself. [at] is a place in the window. */
 @Composable
 fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs, at: Offset?, close: () -> Unit) {
@@ -31,6 +39,7 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
     Box(Modifier.onGloballyPositioned { root = it.positionInRoot() }) {
         Box(Modifier.offset { if (at == null) IntOffset.Zero else (at - root).round() }) {
             DropdownMenu(at != null, close) {
+                MenuIsOpen(model, close)
                 @Composable
                 fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem({ Text(text) }, { close(); action() }, Modifier.height(34.dp), enabled = enabled)
                 val s = pane.selected

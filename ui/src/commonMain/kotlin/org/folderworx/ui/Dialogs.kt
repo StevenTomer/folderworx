@@ -93,8 +93,9 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, shell: Shell) {
             Ask(
                 "Password for “${d.archive.name}”", if (d.wrong) "That password does not fit." else "Files in this archive are protected.", "Open", close,
                 content = {
-                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Password") }, singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(top = 8.dp).typeHere(), label = { Text("Password") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { close(); model.tryPassword(d, password) }))
                 },
             ) { model.tryPassword(d, password) }
         }
@@ -126,6 +127,15 @@ fun Ask(title: String, text: String, yes: String, close: () -> Unit, content: @C
     dismissButton = { TextButton(close) { Text("Cancel") } },
 )
 
+/** With a mouse, a dialog's field is ready for typing right away. By touch, that would only cover half the screen with a keyboard. */
+@Composable
+private fun Modifier.typeHere(): Modifier {
+    if (!LocalPlatform.current.hasMouse) return this
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    return focusRequester(focus)
+}
+
 /** Asks for a name. For files the part before the extension starts out selected. */
 @Composable
 fun NameDialog(title: String, initial: String, yes: String, keepExtension: Boolean, close: () -> Unit, extra: @Composable ColumnScope.() -> Unit = {}, action: (String) -> Unit) {
@@ -140,7 +150,7 @@ fun NameDialog(title: String, initial: String, yes: String, keepExtension: Boole
             Column {
                 extra()
                 OutlinedTextField(
-                    value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus), label = { Text("Name") },
+                    value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus), label = { Text("Name") }, singleLine = LocalPlatform.current.hasMouse,
                     isError = value.text.isNotEmpty() && !ok, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { done() }),
                 )
             }
@@ -194,7 +204,7 @@ private fun TransferDialog(model: BrowserModel, d: Dialog.ConfirmTransfer, close
         onDismissRequest = close, title = { Text("Transfer $what") },
         text = {
             val root = generateSequence(d.to) { it.parent }.last()
-            OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth(), label = { Text("To folder") }, supportingText = if (d.to.isLocal) null else ({ Text("On ${nameOf(root, model)}") }))
+            OutlinedTextField(path, { path = it }, Modifier.fillMaxWidth().typeHere(), label = { Text("To folder") }, singleLine = LocalPlatform.current.hasMouse, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { go(d.move) }), supportingText = if (d.to.isLocal) null else ({ Text("On ${nameOf(root, model)}") }))
         },
         confirmButton = {
             Row {
@@ -214,7 +224,7 @@ private fun GoToDialog(model: BrowserModel, text: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = close, title = { Text("Path") },
-        text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { close(); model.goTo(value.text) })) },
+        text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().typeHere(), singleLine = LocalPlatform.current.hasMouse, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { close(); model.goTo(value.text) })) },
         confirmButton = { TextButton({ close(); model.goTo(value.text) }) { Text("Go") } },
         dismissButton = {
             TextButton({ scope.launch { clipboard.setClipEntry(model.graph.platform.clip(value.text)); close() } }) { Text("Copy") }
@@ -259,7 +269,7 @@ private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, shell: Shell
         onDismissRequest = close, title = { Text("Open “${d.entry.name}” with") },
         text = {
             Column {
-                if (!d.entry.isDir) TextButton({ close(); model.openText(shell, d.entry); if (always && ext.isNotEmpty()) model.rememberBuiltIn(d.entry) }) { Text("FolderWorX text editor") }
+                if (!d.entry.isDir && model.graph.platform.hasTextEditor) TextButton({ close(); model.openText(shell, d.entry); if (always && ext.isNotEmpty()) model.rememberBuiltIn(d.entry) }) { Text("FolderWorX text editor") }
                 if (d.apps.isEmpty()) Text("No app on this device can open files.")
                 else if (d.anyType) Text("No app says it can open this type. One of these may still work.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {

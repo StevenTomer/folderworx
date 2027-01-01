@@ -87,7 +87,12 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File, private v
     private fun stream(archive: Location, path: String): InputStream {
         val r = Reader(archive)
         try {
-            val name = index(archive).items[path]!!.raw
+            val items = index(archive).items
+            var i = items[path]!!
+            var steps = 0
+            // What a link leads to, for as long as that is in here too.
+            while (i.isLink && steps++ < 20) i = i.leadsTo?.let { items[it] }?.takeIf { !it.isDir } ?: throw IOException("“${i.path.substringAfterLast('/')}” is a link to something outside of this archive, or to a folder.")
+            val name = (i.sameAs?.let { items[it] } ?: i).raw
             while (true) {
                 val next = r.next() ?: throw NotFoundException(Location(Location.ARCHIVE, archive.toString(), path))
                 if (next.order == name) return r.data()
@@ -181,7 +186,7 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File, private v
                 // A lone compressed file does not say how big it is inside.
                 if (raw) return RawItem(at, ArchiveNames.withoutExtension(archive.name).toByteArray(), null, false, false, -1, h.modified, false)
                 sealed = h.sealed
-                return RawItem(at, h.name, h.utf8, h.isDir, h.isSpecial, h.size, h.modified, h.encrypted, h.sealed)
+                return RawItem(at, h.name, h.utf8, h.isDir, h.isSpecial, h.size, h.modified, h.encrypted, h.sealed, h.link, h.sameAs, h.isProgram)
             } catch (e: Exception) {
                 throw translate(e)
             }
@@ -216,6 +221,7 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File, private v
 class RawItem(
     val order: Int, val nameBytes: ByteArray, val name: String?, val isDir: Boolean, val isLink: Boolean,
     val size: Long, val modified: Long, val encrypted: Boolean, val sealed: Boolean = false,
+    val link: String? = null, val sameAs: String? = null, val isProgram: Boolean = false,
 )
 
 data class ArchiveItem(
@@ -224,7 +230,20 @@ data class ArchiveItem(
     val encrypted: Boolean,
     /** Its number in the archive, or -1 for folders the archive only implies. */
     val raw: Int,
-)
+    /** Where a link leads, as written in the archive. */
+    val link: String? = null,
+    /** The path of the file in this archive that holds the content, if it isn't this one. */
+    val sameAs: String? = null,
+    val isProgram: Boolean = false,
+) {
+    /** Where a link leads inside the archive. Null if it leads out of it. */
+    val leadsTo: String? get() {
+        if (link == null || link.startsWith("/") || '\u0000' in link) return null
+        val at = ArrayList(path.split('/').filter { it.isNotEmpty() }.dropLast(1))
+        for (s in link.split('/')) when (s) { "", "." -> Unit; ".." -> at.removeLastOrNull() ?: return null; else -> at += s }
+        return "/" + at.joinToString("/")
+    }
+}
 
 /** The tree inside an archive. */
 class ArchiveIndex(val items: Map<String, ArchiveItem>, val children: Map<String, List<ArchiveItem>>, val unsafe: Int) {
@@ -243,7 +262,13 @@ class ArchiveIndex(val items: Map<String, ArchiveItem>, val children: Map<String
                 val isDir = r.isDir || name.endsWith("/")
                 // "a" can't be both a file and the folder that holds "a/b".
                 if (!isDir && items[path]?.isDir == true) { unsafe++; continue }
-                items[path] = ArchiveItem(path, isDir, if (isDir) 0 else r.size, r.modified, r.isLink, r.encrypted && !r.sealed, r.order)
+                items[path] = ArchiveItem(path, isDir, if (isDir) 0 else r.size, r.modified, r.isLink, r.encrypted && !r.sealed, r.order, r.link, isProgram = r.isProgram)
+                // Only the first of several names for one file comes with its content.
+                if (!isDir && !r.isLink && r.sameAs != null && r.size <= 0) {
+                    val first = items[Location.normalize(r.sameAs)]
+                    if (first == null || first.isDir || first.path == path) { items.remove(path); unsafe++; continue }
+                    items[path] = first.copy(path = path, raw = r.order, sameAs = first.sameAs ?: first.path)
+                }
             }
             for (path in items.keys.toList()) {
                 var up = path.substringBeforeLast('/')

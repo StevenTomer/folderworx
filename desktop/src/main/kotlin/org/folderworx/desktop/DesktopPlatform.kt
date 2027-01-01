@@ -77,6 +77,10 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
         Library("libarchive", "Reads archives", "BSD-2-Clause", "https://libarchive.org"),
         Library("JNA", "Reaches the system’s own functions", "Apache-2.0", "https://github.com/java-native-access/jna"),
         Library("dbus-java", "Talks to the desktop, © David M. and others", "MIT", "https://github.com/hypfvieh/dbus-java"),
+        Library("junixsocket", "Connects to the desktop, © Christian Kohlschütter", "Apache-2.0", "https://github.com/kohlschutter/junixsocket"),
+        Library("JmDNS", "Finds devices and servers on the network", "Apache-2.0", "https://github.com/jmdns/jmdns"),
+        Library("JSON-java", "Reads saved settings", "Public domain", "https://github.com/stleary/JSON-java"),
+        Library("OpenJDK", "The Java runtime that comes with the app", "GPL-2.0 with Classpath Exception", "https://openjdk.org"),
         Library("Compose Multiplatform and Skia", "Interface on the PC", "Apache-2.0, Skia: BSD-3-Clause", "https://www.jetbrains.com/compose-multiplatform/"),
     )
     override val tap get() = "click"
@@ -91,6 +95,7 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
 
     override fun clip(text: String) = ClipEntry(StringSelection(text))
     override val networkWhileHidden get() = true
+    override val hasTextEditor get() = false
     override fun offer(files: Clipboard?) = SystemClipboard.offer(files, fetch)
     override fun offered() = SystemClipboard.files()
     override fun watch(path: String, changed: () -> Unit) = Watch.start(path, changed)
@@ -146,12 +151,6 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
 
 @OptIn(ExperimentalComposeUiApi::class)
 class DesktopShell(private val graph: DesktopGraph, private val say: (String) -> Unit, private val end: () -> Unit) : Shell {
-    override fun openText(l: Location) {
-        val app = graph.opener.textEditor()
-        if (app == null) return say("There is no text editor on this computer.")
-        // What is there now, as the list may be older.
-        graph.scope.launch(Dispatchers.IO) { start(Entry(l, false), app) { say("The text editor did not start.") } }
-    }
     override fun open(e: Entry, app: String) = start(e, app) { say("The program did not start.") }
 
     /** Other programs only know files on this computer, so they get a copy of all others. */

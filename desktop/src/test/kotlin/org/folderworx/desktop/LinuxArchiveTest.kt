@@ -9,7 +9,6 @@ import org.folderworx.archive.ArchiveLocked
 import org.folderworx.archive.Packing
 import org.folderworx.ops.Control
 import org.folderworx.ops.Outcome
-import org.folderworx.vfs.LocalFileSystem
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.Vfs
 import org.junit.After
@@ -22,7 +21,7 @@ import org.junit.Test
 class LinuxArchiveTest {
     private val dir = Files.createTempDirectory("fwx-out").toFile()
     private val cache = Files.createTempDirectory("fwx-cache").toFile()
-    private val vfs = Vfs().register(Location.LOCAL, LocalFileSystem())
+    private val vfs = Vfs().register(Location.LOCAL, LinuxFileSystem())
     private val archives = ArchiveFileSystem(vfs, cache, LinuxArchives).also { vfs.register(Location.ARCHIVE, it) }
     private val packing = Packing(vfs, archives)
     private val none = object : Control {}
@@ -116,6 +115,38 @@ class LinuxArchiveTest {
         assertFalse(dir.walk().any { it.name == "big.txt" && hash(it.readBytes()) != bigHash })
         File(dir, "text.zip").writeText("this is no archive")
         assertTrue(runCatching { archives.index(Location.local("$dir/text.zip")) }.exceptionOrNull() is IOException)
+    }
+
+    private fun run(vararg c: String) = assertEquals(0, ProcessBuilder(*c).directory(dir).redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor())
+
+    @Test fun linksAndPrograms() {
+        File(dir, "t/bin").mkdirs()
+        File(dir, "t/bin/tool").apply { writeText("#!/bin/sh\necho hi\n"); setExecutable(true) }
+        File(dir, "t/plain.txt").writeText("text")
+        run("ln", "t/bin/tool", "t/twin"); run("ln", "-s", "bin/tool", "t/inside"); run("ln", "-s", "../../etc", "t/outside"); run("ln", "-s", "/etc/passwd", "t/absolute"); run("ln", "-s", "bin", "t/folder")
+        run("tar", "czf", "t.tar.gz", "t")
+        val l = Location.local("$dir/t.tar.gz")
+        for (n in listOf("bin/tool", "twin", "inside")) assertEquals(n, "#!/bin/sh\necho hi\n", archives.input(at(l, "/t/$n")).use { it.readBytes() }.decodeToString())
+        assertTrue(runCatching { archives.input(at(l, "/t/absolute")) }.exceptionOrNull() is IOException)
+        val o = packing.extractAll(l, Location.local(dir.path), none)
+        assertEquals(setOf("outside", "absolute"), o.failures.map { it.location.name }.toSet())
+        val out = File(o.created.single().path, "t")
+        assertEquals(setOf("bin", "plain.txt", "twin", "inside", "folder"), out.list()!!.toSet())
+        assertEquals("bin/tool", Files.readSymbolicLink(File(out, "inside").toPath()).toString())
+        for (n in listOf("bin/tool", "twin")) { assertTrue(n, File(out, n).canExecute()); assertEquals(18, File(out, n).length()) }
+        assertFalse(File(out, "plain.txt").canExecute())
+        // Only the second name of a file.
+        File(dir, "one").mkdir()
+        ok(packing.extractSome(l, listOf("/t/twin", "/t/bin/tool").sorted().takeLast(1), Location.local("$dir/one"), none))
+        assertEquals(18, File(dir, "one/twin").length())
+
+        // Through a ZIP and back, also with another program.
+        val z = packing.zip(listOf(Location.local(out.path)), Location.local("$dir/made.zip"), none)
+        assertEquals(listOf("folder"), z.failures.map { it.location.name })
+        val again = packing.extractAll(z.created.single(), Location.local(dir.path), none).also(::ok)
+        assertTrue(File(again.created.single().path, "t/bin/tool").canExecute())
+        assertFalse(File(again.created.single().path, "t/plain.txt").canExecute())
+        run("python3", "-c", "import zipfile; z=zipfile.ZipFile('made.zip'); assert z.testzip() is None; assert z.getinfo('t/bin/tool').external_attr>>16==0o100755; assert z.getinfo('t/plain.txt').external_attr>>16==0o100644; assert z.getinfo('t/bin/').is_dir()")
     }
 
     @Test fun zipRoundTrip() {

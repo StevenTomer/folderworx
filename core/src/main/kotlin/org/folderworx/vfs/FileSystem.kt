@@ -70,6 +70,13 @@ interface FileSystem {
     /** Makes the same link at [to]. */
     fun copyLink(from: Location, to: Location): Boolean = false
 
+    /** Makes a link that leads to [target]. False where there are none. */
+    fun makeLink(at: Location, target: String): Boolean = false
+
+    /** Whether the file may be run as a program, where that is a matter of rights. */
+    fun isProgram(location: Location): Boolean = false
+    fun makeProgram(location: Location) {}
+
     /** False for other disks, and for what only looks like files, when looking through all of a disk. */
     fun belongs(dir: Location): Boolean = true
 

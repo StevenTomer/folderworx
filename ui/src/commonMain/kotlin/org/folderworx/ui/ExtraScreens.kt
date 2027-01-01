@@ -69,6 +69,8 @@ private fun Head(title: String, back: () -> Unit) = Row(Modifier.fillMaxWidth(),
     Text(title, style = MaterialTheme.typography.titleLarge)
 }
 
+private fun count(files: Number) = if (files.toLong() == 1L) "1 file" else "%,d files".format(files.toLong())
+
 @Composable
 fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> Unit) {
     var usage by remember(root) { mutableStateOf<Usage?>(null) }
@@ -80,7 +82,7 @@ fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> 
     BackHandler { back() }
     LaunchedEffect(root) {
         val u = Usage(model.graph.vfs, root)
-        val watch = launch { while (true) { delay(300); counted = "%,d files, %s so far".format(u.files, formatSize(u.bytes)) } }
+        val watch = launch { while (true) { delay(300); counted = "${count(u.files)}, ${formatSize(u.bytes)} so far" } }
         try {
             withContext(Dispatchers.IO) { val job = coroutineContext[Job]!!; u.scan { job.ensureActive() } }
             usage = u
@@ -103,8 +105,8 @@ fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> 
             FilterChip(files, { files = true }, { Text("Largest files") })
         }
         val here = u.of(at)
-        if (!files) Text("${formatSize(here.bytes)} in %,d files".format(here.files), Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (u.unreadable > 0) Text("${u.unreadable} folders can’t be read. ${model.graph.platform.unreadable}", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
+        if (!files) Text("${formatSize(here.bytes)} in ${count(here.files)}", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (u.unreadable > 0) Text("${if (u.unreadable == 1) "One folder" else "${u.unreadable} folders"} can’t be read. ${model.graph.platform.unreadable}", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
 
         @Composable
         fun bar(e: Entry, bytes: Long, most: Long, note: String, click: () -> Unit) = Row(
@@ -133,7 +135,7 @@ fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> 
             val inside = remember(u, at) { u.inside(at) }
             val small = remember(u, at) { u.smallFiles(at) }
             LazyColumn(Modifier.weight(1f)) {
-                items(inside) { w -> bar(w.entry, w.bytes, here.bytes, if (w.entry.isDir) "%,d files".format(w.files) else "") { if (w.entry.isDir) at = w.entry.location else show(w.entry) } }
+                items(inside) { w -> bar(w.entry, w.bytes, here.bytes, if (w.entry.isDir) count(w.files) else "") { if (w.entry.isDir) at = w.entry.location else show(w.entry) } }
                 if (small > 0) item { Text("Small files: ${formatSize(small)}", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (at != root) TextButton({ close(); model.pane.go(Place.Folder(at)) }, Modifier.padding(8.dp)) { Text("Open this folder") }

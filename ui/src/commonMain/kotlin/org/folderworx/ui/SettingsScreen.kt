@@ -95,6 +95,9 @@ private val libraries = listOf(
     Library("OkHttp and Okio", "WebDAV, © Square", "Apache-2.0", "https://square.github.io/okhttp/"),
     Library("Bouncy Castle", "Encryption", "MIT", "https://www.bouncycastle.org"),
     Library("juniversalchardet", "Recognizes text encodings", "MPL-1.1", "https://github.com/albfernandez/juniversalchardet"),
+    Library("asn-one", "Used by smbj and sshj, © Jeroen van Erp", "Apache-2.0", "https://github.com/hierynomus/asn-one"),
+    Library("MBassador", "Used by smbj, © Benjamin Diedrichsen", "MIT", "https://github.com/bennidi/mbassador"),
+    Library("Guava, Commons IO, Commons Lang", "Used by smbj-rpc, © Google and The Apache Software Foundation", "Apache-2.0", "https://github.com/google/guava"),
     Library("SLF4J", "Used by the network libraries", "MIT", "https://www.slf4j.org"),
     Library("Jetpack Compose, AndroidX, Kotlin", "Interface and language", "Apache-2.0", "https://developer.android.com/jetpack"),
 )

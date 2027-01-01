@@ -63,11 +63,17 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
         for (d in dirs) fs.mkdir(target(d.path)!!)
         var files = 0
         var bytes = 0L
+        val links = ArrayList<ArchiveItem>()
+        val twins = ArrayList<ArchiveItem>()
         archives.each(archive, control) { item, stream ->
             val to = target(item.path)
             if (to == null || item.isDir) return@each
             if (item.isLink) {
-                failures += Failure(to, "Links in archives are not extracted.")
+                links += item
+                return@each
+            }
+            if (item.sameAs != null) {
+                twins += item
                 return@each
             }
             control.progress(Progress(to.name, files, wanted.size - dirs.size, bytes, total))
@@ -87,6 +93,7 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
                     }
                 }
                 if (item.size >= 0 && size != item.size) throw IOException("“${to.name}” is not complete in the archive.")
+                if (item.isProgram) runCatching { fs.makeProgram(part) }
                 if (item.modified > 0) runCatching { fs.setModified(part, item.modified) }
                 fs.rename(part, to)
                 files++
@@ -99,6 +106,41 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
             } catch (e: Exception) {
                 runCatching { fs.delete(part, false) }
                 throw e
+            }
+        }
+        for (item in twins) {
+            control.checkpoint()
+            val to = target(item.path)!!
+            val part = to.parent!!.child(Transfer.partName(to.name))
+            try {
+                // The first one is unpacked already, unless it was not asked for.
+                val first = target(item.sameAs!!)?.takeIf { fs.stat(it)?.size == item.size }
+                (if (first != null) fs.input(first) else archives.input(Location(Location.ARCHIVE, archive.toString(), item.path))).use { i ->
+                    fs.output(part).use { out ->
+                        val b = ByteArray(1 shl 18)
+                        while (true) { control.checkpoint(); val n = i.read(b); if (n < 0) break; out.write(b, 0, n); bytes += n }
+                    }
+                }
+                if (item.isProgram) runCatching { fs.makeProgram(part) }
+                if (item.modified > 0) runCatching { fs.setModified(part, item.modified) }
+                fs.rename(part, to)
+                files++
+            } catch (e: Exception) {
+                runCatching { fs.delete(part, false) }
+                if (e !is IOException || e is ArchiveLocked) throw e
+                failures += Failure(to, e.message ?: "Could not be extracted.")
+            }
+        }
+        // Last of all, so that nothing is ever written through a link.
+        for (item in links) {
+            val to = target(item.path)!!
+            try {
+                if (!fs.linksAsLinks) throw IOException("Links in archives are not extracted.")
+                if (item.leadsTo?.let { target(it) } == null) throw IOException("“${to.name}” is a link to something that is not extracted with it, so it was left out.")
+                if (!fs.makeLink(to, item.link!!)) throw IOException("Links can’t be stored there.")
+                files++
+            } catch (e: IOException) {
+                failures += Failure(to, e.message ?: "Could not be extracted.")
             }
         }
         for (d in dirs.asReversed()) if (d.modified > 0) runCatching { fs.setModified(target(d.path)!!, d.modified) }
@@ -116,8 +158,12 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
         fun gather(e: Entry, name: String) {
             control.checkpoint()
             if (e.location == part) return
+            if (e.isDir && e.isLink) {
+                failures += Failure(e.location, "This is a link to a folder, which was left out.")
+                return
+            }
             all += e to name
-            if (e.isDir && !e.isLink) try {
+            if (e.isDir) try {
                 vfs[e.location].listAll(e.location).forEach { gather(it, "$name/${it.location.name}") }
             } catch (x: IOException) {
                 failures += Failure(e.location, x.message ?: "Could not be read.")
@@ -126,10 +172,10 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
         for (s in sources) gather(vfs.stat(s) ?: throw NotFoundException(s), s.name)
         progress = progress.copy(totalFiles = all.size, totalBytes = all.sumOf { it.first.size })
         try {
-            val out = object : FilterOutputStream(fs.output(part)) {
-                override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
-            }
-            ZipOutputStream(out.buffered(1 shl 18)).use { zip ->
+            val out = Ending(fs.output(part).buffered(1 shl 18))
+            // What was really written, in order: whether it is a folder, and whether it is a program.
+            val rights = ArrayList<Pair<Boolean, Boolean>>()
+            ZipOutputStream(out).use { zip ->
                 val b = ByteArray(1 shl 18)
                 for ((e, name) in all) {
                     control.checkpoint()
@@ -144,6 +190,7 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
                     // Media is compressed already. Trying again only costs time.
                     zip.setLevel(if (e.extension in packed) Deflater.NO_COMPRESSION else Deflater.DEFAULT_COMPRESSION)
                     zip.putNextEntry(ZipEntry(if (e.isDir) "$name/" else name).apply { if (e.modified > 0) time = e.modified })
+                    rights += e.isDir to (!e.isDir && vfs[e.location].isProgram(e.location))
                     // A file that breaks off halfway would be damaged without a sign, so that stops everything.
                     input?.use {
                         while (true) {
@@ -158,6 +205,11 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
                     zip.closeEntry()
                     progress = progress.copy(files = progress.files + 1)
                 }
+                if (rights.any { it.second }) {
+                    out.hold()
+                    zip.finish()
+                    out.release { withRights(it, rights) }
+                }
             }
             fs.rename(part, target)
         } catch (e: Exception) {
@@ -165,6 +217,27 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
             throw e
         }
         return Outcome(progress.files, 0, failures, emptyList(), listOf(target))
+    }
+
+    /** Can keep back the list of contents that ends a ZIP file. */
+    private class Ending(out: java.io.OutputStream) : FilterOutputStream(out) {
+        private var held: java.io.ByteArrayOutputStream? = null
+        fun hold() { held = java.io.ByteArrayOutputStream() }
+        fun release(change: (ByteArray) -> Unit) { val b = held!!.toByteArray(); held = null; change(b); out.write(b) }
+        override fun write(b: Int) { (held ?: out).write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) = (held ?: out).write(b, off, len)
+    }
+
+    /** Java's ZIP files don't say what is a program. This fills it in, the way Unix writes it. */
+    private fun withRights(list: ByteArray, rights: List<Pair<Boolean, Boolean>>) {
+        val b = java.nio.ByteBuffer.wrap(list).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var at = 0
+        for ((isDir, isProgram) in rights) {
+            check(b.getInt(at) == 0x02014b50) { "unexpected ZIP contents" }
+            b.put(at + 5, 3)
+            b.putInt(at + 38, if (isDir) (0x41ED shl 16) or 0x10 else (if (isProgram) 0x81ED else 0x81A4) shl 16)
+            at += 46 + listOf(28, 30, 32).sumOf { b.getShort(at + it).toInt() and 0xffff }
+        }
     }
 
     private companion object {

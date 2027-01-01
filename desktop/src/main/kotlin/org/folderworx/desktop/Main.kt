@@ -74,8 +74,9 @@ fun before(k: KeyEvent, model: BrowserModel) {
 
 /** Keys that nothing in the window wanted. */
 fun after(k: KeyEvent, model: BrowserModel, shell: Shell): Boolean = when {
-    model.pressed(k, shell) -> true
     k.type != KeyEventType.KeyDown -> false
+    k.key == Key.Escape && model.closeMenu != null -> { model.closeMenu?.invoke(); true }
+    model.pressed(k, shell) -> true
     k.key == Key.Escape && model.dialog == null && model.graph.jobs.question.value == null -> BackStack.back()
     k.key == Key.Q && k.isCtrlPressed -> { shell.finish(); true }
     else -> false

@@ -119,6 +119,17 @@ class ArchiveTest {
         assertTrue(runCatching { archives.index(Location.local("$dir/text.zip")) }.exceptionOrNull() is IOException)
     }
 
+    /** A file with two names is stored once. The second one must not come out empty. */
+    @Test fun twoNamesForOneFile() {
+        val l = sample("twin.tar")
+        for (n in listOf("a.txt", "twin.txt", "link")) assertEquals(n, "hello\n", archives.input(at(l, "/t/$n")).use { it.readBytes() }.decodeToString())
+        val o = packing.extractAll(l, Location.local(dir.path), none)
+        assertEquals(listOf("link"), o.failures.map { it.location.name })
+        val out = File(o.created.single().path, "t")
+        assertEquals(listOf("a.txt", "twin.txt"), out.list()!!.sorted())
+        assertEquals("hello\n", File(out, "twin.txt").readText())
+    }
+
     @Test fun zipRoundTrip() {
         val first = packing.extractAll(sample("plain.zip"), Location.local(dir.path), none).created.single()
         val o = packing.zip(listOf(first.child("tree")), Location.local("$dir/made.zip"), none)

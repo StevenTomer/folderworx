@@ -31,6 +31,9 @@ interface Platform {
     /** What only this version of the app is built on. */
     val libraries: List<Library>
 
+    /** Whether texts open in this app itself. */
+    val hasTextEditor: Boolean get() = true
+
     /** Whether the network still works while another app is in front. */
     val networkWhileHidden: Boolean get() = false
 
@@ -93,7 +96,8 @@ fun BackHandler(enabled: Boolean = true, back: () -> Unit) = LocalPlatform.curre
 
 /** One window, and what can be done from it. */
 interface Shell {
-    fun openText(l: Location)
+    /** Only asked for where there is a built-in editor. */
+    fun openText(l: Location) {}
     /** Opens a file with the app called [app]. False when that app is gone or refuses. */
     fun open(e: Entry, app: String): Boolean
     fun share(entries: List<Entry>)
