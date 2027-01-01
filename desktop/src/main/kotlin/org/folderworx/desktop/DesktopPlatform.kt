@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -127,7 +126,7 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
     }
     override fun dragged(event: DragAndDropEvent) = carried
 
-    @Composable override fun DeviceDialog(model: BrowserModel, close: () -> Unit) = Text("")
+    @Composable override fun DeviceDialog(model: BrowserModel, close: () -> Unit) = DesktopDeviceDialog(model, (model.graph as DesktopGraph).radio.takeIf { it.exists }, close)
 
     companion object { val VERSION: String = System.getProperty("folderworx.version") ?: "development" }
 }

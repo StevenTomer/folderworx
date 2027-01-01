@@ -31,6 +31,19 @@ import org.folderworx.ui.titleOf
 import org.folderworx.vfs.Location
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.isTraySupported
+import kotlinx.coroutines.flow.MutableSharedFlow
+import org.folderworx.ops.JobState
+import org.folderworx.ui.Place
+import org.jetbrains.skia.Image
+import kotlin.system.exitProcess
 import java.io.File
 import java.util.Properties
 
@@ -71,19 +84,45 @@ fun after(k: KeyEvent, model: BrowserModel, shell: Shell): Boolean = when {
 fun main(arguments: Array<String>) {
     // The name the desktop uses to find the window's icon and group.
     runCatching { java.awt.Toolkit.getDefaultToolkit().let { t -> t.javaClass.getDeclaredField("awtAppClassName").apply { isAccessible = true }.set(t, "folderworx") } }
+    val asked = arguments.firstOrNull { !it.startsWith("-") }?.let(::placeFor)
+    val calls = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    if (!OneCopy(Folders.data).claim(asked?.toString().orEmpty()) { calls.tryEmit(it) }) exitProcess(0)
     val graph = DesktopGraph()
-    val start = arguments.firstOrNull { !it.startsWith("-") }?.let { a -> Location.parse(a) ?: Location.local(File(a).absolutePath) }?.let { l -> if (l.isLocal && File(l.path).isFile) l.parent else l }
+    val start = asked
+    Runtime.getRuntime().addShutdownHook(Thread { graph.close() })
     graph.warmUp()
     application {
         val spot = remember { Spot(File(graph.configFolder, "window")) }
         val state = rememberWindowState(spot.placement, position = spot.position, size = spot.size)
         val model = remember { BrowserModel(graph) }
-        val shell = remember { DesktopShell(graph, model::say, ::exitApplication) }
+        var shown by remember { mutableStateOf(true) }
+        var ending by remember { mutableStateOf(false) }
+        val jobs by graph.jobs.jobs.collectAsState()
+        val busy = jobs.any { it.state == JobState.RUNNING || it.state == JobState.WAITING }
+        val tray = remember { isTraySupported }
+        // Copies that are still running are finished first. Devices can only go on connecting if there is an icon to come back from.
+        fun finish() { shown = false; ending = !(tray && graph.keepsRunning) }
+        if (ending && !busy) LaunchedEffect(Unit) { exitApplication() }
+        fun show() { ending = false; shown = true; state.isMinimized = false }
+        val shell = remember { DesktopShell(graph, model::say, ::finish) }
+        val icon = remember { painterResource() }
+        if (tray && (graph.keepsRunning || !shown)) Tray(icon, tooltip = if (busy) "FolderWorX is copying" else "FolderWorX", onAction = ::show) {
+            Item("Open FolderWorX", onClick = ::show)
+            Item("Quit", onClick = { ending = true; shown = false })
+        }
         Window(
-            ::exitApplication, state, title = if (model.tabs.isEmpty()) "FolderWorX" else titleOf(model.pane.place, model) + " – FolderWorX",
+            ::finish, state, visible = shown, icon = icon, title = if (model.tabs.isEmpty()) "FolderWorX" else titleOf(model.pane.place, model) + " – FolderWorX",
             onPreviewKeyEvent = { k -> before(k, model); false },
             onKeyEvent = { k -> after(k, model, shell) },
         ) {
+            LaunchedEffect(Unit) {
+                calls.collect { place ->
+                    show()
+                    Location.parse(place)?.let { if (!model.covered) { model.addTab(); model.pane.go(Place.Folder(it)) } }
+                    window.toFront()
+                    window.requestFocus()
+                }
+            }
             DisposableEffect(Unit) {
                 window.minimumSize = java.awt.Dimension(360, 300)
                 val l = object : WindowFocusListener {
@@ -112,4 +151,12 @@ fun main(arguments: Array<String>) {
             App(graph, model, shell, start)
         }
     }
+    exitProcess(0)
 }
+
+private fun placeFor(argument: String): Location? {
+    val l = (if (argument.startsWith("file:")) runCatching { Location.local(File(java.net.URI(argument)).path) }.getOrNull() else Location.parse(argument)) ?: Location.local(File(argument).absolutePath)
+    return if (l.isLocal && File(l.path).isFile) l.parent else l
+}
+
+private fun painterResource() = BitmapPainter(Image.makeFromEncoded(DesktopGraph::class.java.getResourceAsStream("/folderworx.png")!!.readBytes()).toComposeImageBitmap())

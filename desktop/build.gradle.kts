@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.mp.foundation)
     implementation(libs.mp.material3)
     implementation(libs.jna)
+    implementation(libs.jmdns)
+    implementation(libs.bcpkix)
     implementation(libs.dbus)
     implementation(libs.dbus.junixsocket)
     testImplementation(libs.junit)

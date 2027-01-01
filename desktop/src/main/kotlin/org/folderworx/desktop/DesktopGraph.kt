@@ -12,14 +12,8 @@ import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.Packing
 import org.folderworx.data.Settings
 import org.folderworx.integration.Mime
-import org.folderworx.link.Identity
-import org.folderworx.link.LinkHome
 import org.folderworx.link.Links
 import org.folderworx.link.PeerFileSystem
-import org.folderworx.link.PrivateWifi
-import org.folderworx.link.Radio
-import org.folderworx.link.RadioDoor
-import org.folderworx.link.SharedVolume
 import org.folderworx.net.DavFileSystem
 import org.folderworx.net.DriveFileSystem
 import org.folderworx.net.FtpFileSystem
@@ -32,11 +26,9 @@ import org.folderworx.ui.Platform
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.Vfs
 import java.io.File
-import java.io.IOException
-import java.net.Socket
 
 /** App-wide objects on a PC. */
-class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: String = Folders.home, config: File = Folders.config, data: File = Folders.data, cache: File = Folders.cache, trashFolder: File = File(Folders.dataHome, "Trash"), mounts: () -> List<Mount> = { Mount.all() }) : AppGraph {
+class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: String = Folders.home, config: File = Folders.config, data: File = Folders.data, cache: File = Folders.cache, trashFolder: File = File(Folders.dataHome, "Trash"), mounts: () -> List<Mount> = { Mount.all() }, connects: Boolean = true) : AppGraph {
     init {
         Mime.system = XdgTypes::of
         listOf(config, data, cache).forEach { it.makePrivateFolder() }
@@ -48,7 +40,8 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val prefs = settings.prefs.stateIn(scope, SharingStarted.Eagerly, null)
     override val volumes = LinuxVolumes(home, mounts)
     private val local = LinuxFileSystem(mounts)
-    override val servers = ServerStore(data, FileVault(File(data, "key")))
+    private val vault = FileVault(File(data, "key"))
+    override val servers = ServerStore(data, vault)
     override val sftp = SftpFileSystem(servers)
     override val smb = SmbFileSystem(servers)
     private val edits = File(cache, "edits")
@@ -58,7 +51,21 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val drive = DriveFileSystem(servers, temp)
     override val vfs = Vfs().register(Location.LOCAL, local).register(Location.SFTP, sftp).register(Location.SMB, smb)
         .register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.GDRIVE, drive)
-    override val links = Links(File(data, "devices.json"), scope, local, { volumes.list().map { SharedVolume(it.name, it.location.path) } }, NoRadio, NoWifi, Alone)
+    val radio = LinuxRadio()
+    private val linkHome = DesktopLinkHome(File(data, "identity"), vault)
+    val keepsRunning get() = linkHome.staysOn
+    /** "May I leave this Wi-Fi network for a while?" */
+    class LeaveQuestion(val network: String, val device: String) { val answer = java.util.concurrent.CompletableFuture<Boolean>() }
+    val leaveQuestion = kotlinx.coroutines.flow.MutableStateFlow<LeaveQuestion?>(null)
+    private fun askToLeave(network: String, device: String): Boolean {
+        prefs.value?.leavesWifi?.let { return it }
+        val q = LeaveQuestion(network, device)
+        if (!leaveQuestion.compareAndSet(null, q)) return false
+        return try { q.answer.get(90, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { false } finally { leaveQuestion.value = null }
+    }
+    val wifi = LinuxWifi(::askToLeave)
+    private fun isPretend(path: String) = Mount.of(path)?.isPretend == true
+    override val links = Links(File(data, "devices.json"), scope, local, { volumes.shared() }, radio, wifi, linkHome, DesktopLan().takeIf { connects }) { !isPretend(it) }
     override val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     override val archives = ArchiveFileSystem(vfs, File(cache, "unpacked"), LinuxArchives).also { vfs.register(Location.ARCHIVE, it) }
     override val packing = Packing(vfs, archives)
@@ -68,38 +75,18 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val thumbnails = DesktopThumbnails(vfs, File(cache, "thumbs")) { it.scheme == Location.PEER && devices.isSlow(it) }
     override val opener = XdgApps()
 
+    /** The last thing before the app ends: the network goes back to what it was. */
+    fun close() { runCatching { wifi.leave() } }
+
     /** Everything that can wait until the window is there. */
     fun warmUp() = scope.launch(Dispatchers.IO) {
         index.load()
+        radio.refresh()
+        wifi.cleanUp()
+        links.resume()
         SystemLook.refresh()
         thumbnails.trim()
         edits.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
         index.refresh()
     }
-}
-
-private object NoRadio : Radio {
-    override val exists get() = false
-    override val isOn get() = false
-    override val isAllowed get() = false
-    override val name: String? get() = null
-    override fun nameOf(address: String): String? = null
-    override fun listen(): RadioDoor = throw IOException("There is no Bluetooth.")
-    override fun connect(address: String): Socket = throw IOException("There is no Bluetooth.")
-}
-
-private object NoWifi : PrivateWifi {
-    override val isAllowed get() = false
-    override val isUp get() = false
-    override fun open(): PrivateWifi.Group? = null
-    override fun join(name: String, password: String) = false
-    override fun leave() {}
-}
-
-private object Alone : LinkHome {
-    override val name get() = "PC"
-    override val system get() = "Linux"
-    override fun identity(): Identity = throw IOException("Not yet.")
-    override fun stayOn(on: Boolean) {}
-    override fun stayAwake() {}
 }

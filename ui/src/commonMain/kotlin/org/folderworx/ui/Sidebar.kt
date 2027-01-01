@@ -126,7 +126,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
         line(Icons.Default.PieChart, "Storage used", null) { close(); model.usageAt = model.graph.volumes.volumeOf(model.pane.folder ?: model.graph.volumes.internal)?.location ?: model.graph.volumes.internal }
         line(Icons.Default.Delete, "Trash", Place.Bin)
         val links = model.graph.links
-        if (links.hasBluetooth) {
+        if (links.canConnect) {
             head("My other devices")
             val known by links.known.collectAsStateWithLifecycle()
             val up by links.up.collectAsStateWithLifecycle()

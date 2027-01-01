@@ -10,6 +10,7 @@ import org.folderworx.vfs.FileSystem
 import org.folderworx.vfs.Location
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
@@ -22,7 +23,9 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** A device the person has confirmed before. [id] is the fingerprint of its key. */
 data class KnownDevice(val id: String, val name: String, val address: String)
@@ -35,15 +38,19 @@ class CodeQuestion(val name: String, val code: String) {
 }
 
 /**
- * Connections to other devices running FolderWorX. Bluetooth finds the device and carries the first
- * words; the data then moves to Wi-Fi when there is a way, and back to Bluetooth when there is not.
+ * Connections to other devices running FolderWorX. On the same network they find each other there.
+ * Otherwise Bluetooth finds the device and carries the first words; the data then moves to Wi-Fi when
+ * there is a way, and back to Bluetooth when there is not.
  */
 class Links(
     /** Where the confirmed devices are kept. */
     private val file: File, private val scope: CoroutineScope, local: FileSystem, volumes: () -> List<SharedVolume>,
     private val radio: Radio, private val direct: PrivateWifi, private val home: LinkHome,
+    private val lan: Lan? = null,
+    /** Places on this device that no other device gets to see. Paths without links in them. */
+    allowed: (String) -> Boolean = { true },
 ) {
-    private val host = Host(local) { volumes().map { SharedVolume(it.name.replace('/', ' '), it.path) } }
+    private val host = Host(local, allowed) { volumes().map { SharedVolume(it.name.replace('/', ' '), it.path) } }
 
     private val _known = MutableStateFlow<List<KnownDevice>>(emptyList())
     val known: StateFlow<List<KnownDevice>> = _known
@@ -61,6 +68,7 @@ class Links(
     private val dialing = ConcurrentHashMap<String, Any>()
     private val dialed = ConcurrentHashMap.newKeySet<String>()
     private val tried = ConcurrentHashMap<String, Long>()
+    private val triedShared = ConcurrentHashMap<String, Long>()
     private val work = Executors.newCachedThreadPool { Thread(it, "link").apply { isDaemon = true } }
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "link timer").apply { isDaemon = true } }
 
@@ -86,6 +94,8 @@ class Links(
     }
 
     val hasBluetooth get() = radio.exists
+    /** Whether this device has any way to reach another. */
+    val canConnect get() = radio.exists || lan != null
     val isOn get() = radio.isOn
     val myName: String get() = home.name
     /** The system's Bluetooth settings can give the device another name. */
@@ -96,10 +106,21 @@ class Links(
 
     // Listening
 
-    val wanted get() = (_sharing.value || expecting || peers.isNotEmpty()) && radio.isAllowed
+    private val lanWorks get() = lan?.isAllowed == true
+    private val asked get() = _sharing.value || expecting || peers.isNotEmpty()
+    /** Whether to keep running in the background. */
+    val wanted get() = asked && (radio.isAllowed || lanWorks)
+    /** What is on the same network now. Only kept up to date while "Connect a device" is open, or a device is looked for. */
+    private val _nearby = MutableStateFlow<List<LanDevice>>(emptyList())
+    val nearby: StateFlow<List<LanDevice>> = _nearby
     private var listening = false
     private var bluetoothDoor: RadioDoor? = null
     private var wifiDoor: ServerSocket? = null
+    /** For devices on the same network that start there, without Bluetooth. */
+    private var lanDoor: ServerSocket? = null
+    private var announced: Closeable? = null
+    private var looking: Closeable? = null
+    private val knocking = Semaphore(6)
 
     fun setSharing(on: Boolean) {
         _sharing.value = on
@@ -110,22 +131,27 @@ class Links(
     /** Starts or stops listening, and the notification that goes with it. */
     fun refresh() {
         home.stayOn(wanted)
+        work.execute(::showAndLook)
         synchronized(this) {
             if (wanted == listening) return
             listening = wanted
             if (listening) {
                 work.execute(::listenBluetooth)
                 work.execute(::listenWifi)
+                work.execute(::listenLan)
             } else {
                 runCatching { bluetoothDoor?.close() }
                 runCatching { wifiDoor?.close() }
                 wifiDoor = null
+                runCatching { lanDoor?.close() }
+                lanDoor = null
             }
         }
     }
 
     private fun listenBluetooth() {
         while (listening) try {
+            if (!radio.isAllowed) throw IOException("Not allowed")
             val door = radio.listen()
             bluetoothDoor = door
             door.use { while (listening) { val c = it.accept(); work.execute { runCatching { meet(c, false) } } } }
@@ -144,17 +170,48 @@ class Links(
         }
     }
 
+    private fun listenLan() = runCatching {
+        if (!lanWorks) return@runCatching
+        ServerSocket(0).use { door ->
+            lanDoor = door
+            work.execute(::showAndLook)
+            while (listening) {
+                val s = door.accept()
+                // Anybody on the network can knock. Not too many at once.
+                if (!knocking.tryAcquire()) { s.close(); continue }
+                work.execute { try { runCatching { s.tcpNoDelay = true; meet(RadioConnection(s, ""), false, fast = true) } } finally { knocking.release() } }
+            }
+        }
+    }
+
+    private val showing = Any()
+    /** Announces this device while others may connect, and looks for others while somebody wants to see them. */
+    private fun showAndLook() = synchronized(showing) {
+        val l = lan?.takeIf { it.isAllowed } ?: return
+        val port = lanDoor?.localPort
+        if (listening && port != null && (_sharing.value || expecting)) {
+            if (announced == null) announced = runCatching { l.announce(myName, port, Mark.of(me.id)) }.getOrNull()
+        } else { announced?.let { runCatching { it.close() } }; announced = null }
+        if (expecting) {
+            if (looking == null) looking = runCatching { l.look { all -> _nearby.value = all.filter { !Mark.fits(it.mark, me.id) } } }.getOrNull()
+        } else { looking?.let { runCatching { it.close() } }; looking = null; _nearby.value = emptyList() }
+    }
+
+    /** The confirmed device that made this announcement, if it is one. */
+    fun knownAs(d: LanDevice): KnownDevice? = _known.value.find { Mark.fits(d.mark, it.id) }
+
     // Meeting
 
-    /** Bluetooth: any device may knock, but only a confirmed one gets in, and only while sharing is on or it is connected anyway. */
-    private fun meet(c: RadioConnection, client: Boolean): Peer {
+    /** Any device may knock, but only a confirmed one gets in, and only while sharing is on or it is connected anyway. */
+    private fun meet(c: RadioConnection, client: Boolean, fast: Boolean = false): Peer {
         val s = c.socket
         val stop = timer.schedule({ runCatching { s.close() } }, 100, TimeUnit.SECONDS)
         try {
             val tls = secure(s, client, me)
             val g = greet(tls, client, me, myName, { id -> _known.value.any { it.id == id } && (client || _sharing.value || expecting || peers.containsKey(id)) }, { expecting }, ::confirm)
-            val address = c.address
             val old = _known.value.find { it.id == g.id }
+            // Over a network, nobody learns the Bluetooth address.
+            val address = c.address.ifEmpty { old?.address.orEmpty() }
             if (g.isNew || old?.name != g.name || old.address != address) {
                 _known.update { l -> l.filter { it.id != g.id } + KnownDevice(g.id, g.name, address) }
                 save()
@@ -162,13 +219,13 @@ class Links(
             if (client) dialed += g.id else dialed -= g.id
             val p = synchronized(peers) {
                 val p = peers[g.id]?.takeIf { it.isUp } ?: Peer(g.id, g.name, host, ::ended).also { peers[g.id] = it; it.ways = { i -> ways(it, i) }; it.busy = { inUse(it) }; it.changed = { work.execute { if (!it.isFast) direct.leave(); changed() } } }
-                p.attach(tls, false)
+                p.attach(tls, fast)
                 p
             }
             changed()
             refresh()
             if (expecting) arrived.value = g.id
-            if (client) work.execute { speedUp(p) }
+            if (client && !fast) work.execute { speedUp(p) }
             return p
         } catch (e: Exception) {
             runCatching { s.close() }
@@ -230,11 +287,40 @@ class Links(
         return meet(RadioConnection(s, address), true)
     }
 
+    /** Connects to a device on the same network. */
+    fun connect(d: LanDevice): Peer {
+        val s = Socket()
+        try {
+            s.connect(InetSocketAddress(d.host, d.port), 6000)
+            s.tcpNoDelay = true
+        } catch (e: IOException) {
+            runCatching { s.close() }
+            throw IOException("“${d.name}” does not answer. Something, such as a firewall, may be keeping the two devices apart.", e)
+        }
+        return meet(RadioConnection(s, ""), true, fast = true)
+    }
+
+    /** Looks for a confirmed device on the same network, for a moment. */
+    private fun nearby(id: String): LanDevice? {
+        val l = lan?.takeIf { it.isAllowed } ?: return null
+        _nearby.value.find { Mark.fits(it.mark, id) }?.let { return it }
+        val found = CompletableFuture<LanDevice>()
+        val search = runCatching { l.look { all -> all.find { Mark.fits(it.mark, id) }?.let(found::complete) } }.getOrNull() ?: return null
+        return try { found.get(2500, TimeUnit.MILLISECONDS) } catch (_: TimeoutException) { null } finally { work.execute { runCatching { search.close() } } }
+    }
+
+    private fun dial(k: KnownDevice): Peer {
+        var first: IOException? = null
+        nearby(k.id)?.let { d -> try { return connect(d) } catch (e: NotExpected) { throw e } catch (e: IOException) { first = e } }
+        if (k.address.isNotEmpty() && radio.exists) try { return connect(k.address) } catch (e: IOException) { throw if (first != null) first!! else e }
+        throw first ?: IOException("“${k.name}” is not on this network. Open FolderWorX on it, and switch on “Let my devices connect”." + if (radio.exists) " To reach it without a shared network, use “Connect a device” once over Bluetooth." else "")
+    }
+
     /** For the file system: the device, connecting if necessary. */
     fun find(id: String): Peer {
         peers[id]?.takeIf { it.isUp }?.let { return it }
         val k = _known.value.find { it.id == id } ?: throw IOException("This device is no longer in your list.")
-        return synchronized(dialing.getOrPut(id) { Any() }) { peers[id]?.takeIf { it.isUp } ?: connect(k.address).also { if (it.id != id) throw IOException("Another device answered.") } }
+        return synchronized(dialing.getOrPut(id) { Any() }) { peers[id]?.takeIf { it.isUp } ?: dial(k).also { if (it.id != id) throw IOException("Another device answered.") } }
     }
 
     fun disconnect(id: String) { peers[id]?.close() }
@@ -253,7 +339,7 @@ class Links(
     // Wi-Fi
 
     private fun addresses(): List<String> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !it.name.startsWith("rmnet") }
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !it.name.startsWith("rmnet") && !isInner(it.name) }
             .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filter { it.isSiteLocalAddress }.mapNotNull { it.hostAddress }
     }.getOrDefault(emptyList())
 
@@ -261,26 +347,39 @@ class Links(
 
     private fun reach(p: Peer, hosts: List<String>, port: Int, patience: Int) {
         if (port !in 1..65535) return
-        for (h in hosts.take(6)) {
-            if (p.isFast) return
-            runCatching {
-                val s = Socket()
-                try { s.connect(InetSocketAddress(h, port), patience) } catch (e: IOException) { s.close(); throw e }
-                join(s, true, p.id)
+        // All at once: a device can have addresses that lead nowhere, and waiting for each would take long.
+        hosts.take(6).map { h ->
+            work.submit {
+                runCatching {
+                    val s = Socket()
+                    try { s.connect(InetSocketAddress(h, port), patience) } catch (e: IOException) { s.close(); throw e }
+                    if (p.isFast) s.close() else join(s, true, p.id)
+                }
             }
-        }
+        }.forEach { runCatching { it.get() } }
+    }
+
+    /** A sleeping phone can need several seconds to answer on a network that both are on. */
+    private fun reachShared(p: Peer, hosts: List<String>, port: Int) {
+        val mine = addresses().map { it.substringBeforeLast('.') }
+        val likely = hosts.any { it.substringBeforeLast('.') in mine }
+        repeat(if (likely) 3 else 1) { if (!p.isFast && p.isUp) reach(p, hosts, port, if (likely) 3000 else 1500) }
     }
 
     /** Only the side that made the connection does this, or both would do it at once. */
-    private fun speedUp(p: Peer) {
+    private fun speedUp(p: Peer, sharedOnly: Boolean = false) {
         val now = System.nanoTime()
+        if (sharedOnly) synchronized(triedShared) { if (now - (triedShared[p.id] ?: (now - Long.MAX_VALUE / 2)) < TimeUnit.SECONDS.toNanos(12)) return; triedShared[p.id] = now }
+        else
         synchronized(tried) { if (now - (tried[p.id] ?: (now - Long.MAX_VALUE / 2)) < TimeUnit.SECONDS.toNanos(30)) return; tried[p.id] = now }
         runCatching {
             // A network that both are on already.
             val theirs = p.ask(Op.WAYS) { writeByte(SAME_NETWORK); writeInt(port()); val a = addresses(); writeByte(a.size); a.forEach { text(it) } }
             val port = theirs.readInt()
-            reach(p, List(theirs.readUnsignedByte()) { theirs.text() }, port, 1500)
-            if (p.isFast || !p.isUp) return
+            reachShared(p, List(theirs.readUnsignedByte()) { theirs.text() }, port)
+            if (p.isFast || !p.isUp || sharedOnly) return
+            // Not without asking, if this takes the network away from something else.
+            if (direct.isAllowed && !direct.mayStart(p.name)) return
             // Otherwise a private one between the two. Either may be the one that can open it.
             if (direct.isAllowed) direct.open()?.let { g ->
                 changed()
@@ -294,7 +393,7 @@ class Links(
                 if (direct.join(name, password)) reach(p, listOf(address), at, 5000)
             }
         }
-        if (!p.isFast) direct.leave()
+        if (!p.isFast && !sharedOnly) direct.leave()
         changed()
     }
 
@@ -304,7 +403,7 @@ class Links(
             val port = i.readInt()
             val hosts = List(i.readUnsignedByte()) { i.text() }
             // Some networks let connections through in one direction only.
-            work.execute { Thread.sleep(700); reach(p, hosts, port, 1500) }
+            work.execute { Thread.sleep(700); reachShared(p, hosts, port) }
             bytes { writeInt(port()); val a = addresses(); writeByte(a.size); a.forEach { text(it) } }
         }
         JOIN_MINE -> {
@@ -328,6 +427,7 @@ class Links(
         home.stayAwake()
         // Wi-Fi may have become possible, or possible again.
         if (!p.isFast && p.id in dialed && now - (tried[p.id] ?: now) > TimeUnit.SECONDS.toNanos(45)) work.execute { speedUp(p) }
+        else if (!p.isFast && p.id in dialed && now - (tried[p.id] ?: now) > TimeUnit.SECONDS.toNanos(15)) work.execute { speedUp(p, sharedOnly = true) }
     }
 
     /** For the service, which Android may have started again by itself after ending the app. */
@@ -336,6 +436,8 @@ class Links(
     companion object {
         /** Devices find FolderWorX under this number. */
         val SERVICE: UUID = UUID.fromString("5b0f6c1e-3b7a-4a86-9a1c-f0d1de12f0c5")
+        /** Networks for containers and virtual machines, which no other device can be on. */
+        fun isInner(name: String) = listOf("docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "lxc", "lxdbr", "podman", "cni").any { name.startsWith(it) }
         private const val SAME_NETWORK = 0
         private const val JOIN_MINE = 1
         private const val OPEN_YOURS = 2

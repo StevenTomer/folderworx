@@ -2,6 +2,7 @@ package org.folderworx.desktop
 
 import org.folderworx.data.Volume
 import org.folderworx.data.Volumes
+import org.folderworx.link.SharedVolume
 import org.folderworx.vfs.Location
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -58,6 +59,12 @@ class LinuxVolumes(private val home: String = Folders.home, private val mounts: 
     private fun known() = cached ?: list()
 
     /** Searched when nothing else is asked for. The whole disk would take too long, and is mostly not the person's. */
+    /** What other devices see: everything, by its name here. Two disks can have the same name. */
+    fun shared(): List<SharedVolume> {
+        val used = HashSet<String>()
+        return known().map { v -> var n = v.name; var i = 2; while (!used.add(n)) n = "${v.name} ${i++}"; SharedVolume(n, v.location.path) }
+    }
+
     override fun roots() = known().map { it.location.path }.filter { it != "/" }
     override fun volumeOf(l: Location) = if (!l.isLocal) null else known().filter { it.location.contains(l) }.maxByOrNull { it.location.path.length }
     override val internal = Location.local(home)

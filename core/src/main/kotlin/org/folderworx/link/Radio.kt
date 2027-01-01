@@ -27,6 +27,8 @@ interface PrivateWifi {
 
     val isAllowed: Boolean
     val isUp: Boolean
+    /** Asked before the first step. On a PC, joining can mean leaving the network that it is on. */
+    fun mayStart(device: String): Boolean = true
     /** Null if this device can't open one. The other side is asked then. */
     fun open(): Group?
     fun join(name: String, password: String): Boolean

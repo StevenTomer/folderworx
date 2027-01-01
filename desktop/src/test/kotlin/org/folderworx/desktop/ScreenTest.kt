@@ -41,7 +41,7 @@ class ScreenTest {
         for (i in 1..30) File(h, "Documents/file %02d.txt".format(i)).writeText("$i")
     } }
     private var dark = false
-    private val graph by lazy { DesktopGraph(DesktopPlatform { dark }, home.path, File(tmp.root, "c"), File(tmp.root, "d"), File(tmp.root, "k"), File(tmp.root, "Trash")) { listOf(Mount("/dev/x", "/", "ext4", true)) } }
+    private val graph by lazy { DesktopGraph(DesktopPlatform { dark }, home.path, File(tmp.root, "c"), File(tmp.root, "d"), File(tmp.root, "k"), File(tmp.root, "Trash"), { listOf(Mount("/dev/x", "/", "ext4", true)) }, connects = false) }
     private lateinit var model: BrowserModel
     private lateinit var scene: ImageComposeScene
     private lateinit var shell: DesktopShell

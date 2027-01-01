@@ -20,6 +20,7 @@ import org.folderworx.ui.AndroidPlatform
 import org.folderworx.archive.AndroidArchives
 import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.Packing
+import org.folderworx.link.AndroidLan
 import org.folderworx.link.AndroidLinkHome
 import org.folderworx.link.AndroidRadio
 import org.folderworx.link.Links
@@ -73,7 +74,7 @@ class AndroidGraph(val context: Context) : AppGraph {
     override val drive = DriveFileSystem(servers, temp)
     override val vfs = Vfs().register(Location.LOCAL, local).register(ContentFileSystem.SCHEME, ContentFileSystem(context))
         .register(Location.SFTP, sftp).register(Location.SMB, smb).register(Location.FTP, ftp).register(Location.DAV, dav).register(Location.GDRIVE, drive).register(Location.SAF, SafFileSystem(context))
-    override val links = Links(File(context.filesDir, "devices.json"), scope, local, { volumes.list().map { SharedVolume(it.name, it.location.path) } }, AndroidRadio(context), WifiDirect(context), AndroidLinkHome(context))
+    override val links = Links(File(context.filesDir, "devices.json"), scope, local, { volumes.list().map { SharedVolume(it.name, it.location.path) } }, AndroidRadio(context), WifiDirect(context), AndroidLinkHome(context), AndroidLan(context))
     override val devices = PeerFileSystem(links::find).also { vfs.register(Location.PEER, it) }
     override val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "unpacked"), AndroidArchives).also { vfs.register(Location.ARCHIVE, it) }
     override val packing = Packing(vfs, archives)

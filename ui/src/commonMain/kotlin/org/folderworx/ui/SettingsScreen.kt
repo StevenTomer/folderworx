@@ -73,6 +73,10 @@ fun SettingsScreen(graph: AppGraph, prefs: Prefs, onClose: () -> Unit) {
         if (graph.platform.hasMouse) line("Open with a single click", "Otherwise one click selects and two open", { set { setSingleClick(!prefs.singleClick) } }) { Switch(prefs.singleClick, { set { setSingleClick(it) } }) }
         line("Forget default apps", if (prefs.openWith.isEmpty()) "None chosen" else prefs.openWith.keys.joinToString { ".$it" }, { set { clearOpenWith() } })
         line("Clear the list of opened files", onClick = { set { clearOpened() } })
+        prefs.leavesWifi?.let { on ->
+            SectionTitle("My other devices")
+            line("Private Wi-Fi with a phone", if (on) "Leaves the Wi-Fi network without asking when it has to" else "Never leaves the Wi-Fi network for it", { set { setLeavesWifi(!on) } }) { Switch(on, { set { setLeavesWifi(it) } }) }
+        }
         SectionTitle("About")
         line("Open source licenses", "The libraries FolderWorX is built on", { licenses = true })
         line("FolderWorX ${graph.platform.version}", "Free software under the GNU GPL, version 3. No ads, no tracking.")

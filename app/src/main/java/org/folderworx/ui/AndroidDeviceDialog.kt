@@ -14,23 +14,17 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
@@ -85,7 +78,9 @@ fun AndroidDeviceDialog(model: BrowserModel, close: () -> Unit) {
     val found = remember { mutableStateListOf<Near>() }
     val question by links.question.collectAsStateWithLifecycle()
     val arrived by links.arrived.collectAsStateWithLifecycle()
-    val usable = LinkPermissions.bluetooth(context)
+    val here by links.nearby.collectAsStateWithLifecycle()
+    // A device without Bluetooth can still connect over the network.
+    val usable = LinkPermissions.bluetooth(context) || !links.hasBluetooth
 
     val show = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { visible = it.resultCode > 0; round++ }
     fun showMe() {
@@ -100,7 +95,7 @@ fun AndroidDeviceDialog(model: BrowserModel, close: () -> Unit) {
             links.expecting = true
             onDispose { links.expecting = false }
         }
-        LaunchedEffect(Unit) { showMe() }
+        LaunchedEffect(Unit) { if (links.hasBluetooth) showMe() }
         DisposableEffect(round) {
             val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
             val heard = object : BroadcastReceiver() {
@@ -134,9 +129,8 @@ fun AndroidDeviceDialog(model: BrowserModel, close: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when {
-                    !links.hasBluetooth -> Text("This device has no Bluetooth.")
                     !ready || !usable -> {
-                        Text("Your two devices find each other over Bluetooth and then copy over Wi-Fi when they can, with or without a router. Each can open and change the files of the other.")
+                        Text("Your two devices find each other on the same network or over Bluetooth, and then copy over Wi-Fi when they can, with or without a router. Each can open and change the files of the other.")
                         Text(if (LinkPermissions.asksForLocation) "On this version of Android, looking for devices counts as asking for your location. FolderWorX does not use your location. Without it, start from the other device; copying then needs a shared Wi-Fi network, or stays on Bluetooth." else "Android asks whether FolderWorX may find and connect to nearby devices.", style = MaterialTheme.typography.bodySmall)
                         if (asked && !usable) TextButton({ context.openAppSettings() }) { Text("Allow it in Android’s settings") }
                     }
@@ -146,10 +140,11 @@ fun AndroidDeviceDialog(model: BrowserModel, close: () -> Unit) {
                     }
                     else -> {
                         Text("Open this on your other device too: FolderWorX, “Connect a device”. Then tap its name on one of them.")
-                        if (visible == false) TextButton({ showMe() }) { Text("Let the other device see this one") }
+                        if (!links.hasBluetooth) Text("This device has no Bluetooth, so both have to be on the same network.", style = MaterialTheme.typography.bodySmall)
+                        else if (visible == false) TextButton({ showMe() }) { Text("Let the other device see this one") }
                         else if (visible == true) Text("The other device sees this one as “${links.bluetoothName() ?: links.myName}”.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (LinkPermissions.search(context)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (looking) "Looking for devices…" else if (found.isEmpty()) "No devices found" else "Nearby devices", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            Text(if (looking) "Looking for devices…" else if (found.isEmpty() && here.isEmpty()) "No devices found" else "Nearby devices", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                             if (looking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             else TextButton({ found.clear(); round++ }) { Text("Look again") }
                         }
@@ -158,32 +153,28 @@ fun AndroidDeviceDialog(model: BrowserModel, close: () -> Unit) {
                             Text("This version of Android finds nothing while Location is switched off.", style = MaterialTheme.typography.bodySmall)
                             TextButton({ runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } }) { Text("Location settings") }
                         }
-                        found.forEach { n ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                calling = n.name
-                                problem = null
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { links.connect(n.address) }
-                                    } catch (e: IOException) {
-                                        problem = e.message
-                                    } catch (_: Exception) {
-                                        problem = "The connection did not work. Try again."
-                                    }
-                                    calling = null
+                        fun connect(name: String, how: () -> Unit) {
+                            calling = name
+                            problem = null
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { how() }
+                                } catch (e: IOException) {
+                                    problem = e.message
+                                } catch (_: Exception) {
+                                    problem = "The connection did not work. Try again."
                                 }
-                            }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Devices, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(14.dp))
-                                Text(n.name, style = MaterialTheme.typography.bodyLarge)
+                                calling = null
                             }
                         }
+                        here.forEach { d -> DeviceRow(d.name, "On this network") { connect(d.name) { links.connect(d) } } }
+                        found.forEach { n -> DeviceRow(n.name, "Bluetooth") { connect(n.name) { links.connect(n.address) } } }
                     }
                 }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { if (links.hasBluetooth && (!ready || !usable)) TextButton({ ask.launch(LinkPermissions.needed()) }) { Text("Continue") } },
+        confirmButton = { if (!ready || !usable) TextButton({ ask.launch(LinkPermissions.needed()) }) { Text("Continue") } },
         dismissButton = { TextButton(close) { Text("Cancel") } },
     )
 }

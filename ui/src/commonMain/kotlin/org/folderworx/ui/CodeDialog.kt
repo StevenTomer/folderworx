@@ -1,8 +1,17 @@
 package org.folderworx.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,4 +41,17 @@ fun CodeDialog(q: CodeQuestion) {
         confirmButton = { TextButton({ waiting = true; q.answer.complete(true) }, enabled = !waiting) { Text("The codes match") } },
         dismissButton = { TextButton({ q.answer.complete(false) }, enabled = !waiting) { Text("No") } },
     )
+}
+
+/** One device that can be connected to, and the way it was found. */
+@Composable
+fun DeviceRow(name: String, way: String, connect: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = connect).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(Icons.Default.Devices, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.width(14.dp))
+    Column {
+        Text(name, style = MaterialTheme.typography.bodyLarge)
+        Text(way, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }

@@ -50,17 +50,17 @@ internal object Op {
 class SharedVolume(val name: String, val path: String)
 
 /** Answers another device's questions about this one's files. Nothing outside the volumes can be reached. */
-class Host(private val local: FileSystem, private val volumes: () -> List<SharedVolume>) {
+class Host(private val local: FileSystem, private val allowed: (String) -> Boolean = { true }, private val volumes: () -> List<SharedVolume>) {
     private fun real(path: String): Location {
         val p = Location.normalize(path)
         val name = p.drop(1).substringBefore('/')
         val v = volumes().find { it.name == name } ?: throw NotFoundException(Location.local(p))
         val rest = p.drop(1 + name.length)
-        val l = Location.local(v.path + rest)
+        val l = Location.local(v.path.trimEnd('/') + rest.ifEmpty { if (v.path == "/") "/" else "" })
         // A link must not lead out of the volume.
         val inside = File(v.path).canonicalPath
         val c = File(l.path).canonicalPath
-        if (c != inside && !c.startsWith("$inside/")) throw AccessException("This folder is not shared.")
+        if (c != inside && !c.startsWith(inside.trimEnd('/') + "/") || !allowed(c)) throw AccessException("This folder is not shared.")
         return l
     }
 
