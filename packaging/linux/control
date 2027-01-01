@@ -1,0 +1,15 @@
+Package: folderworx
+Version: @VERSION@
+Architecture: amd64
+Maintainer: FolderWorX <noreply@folderworx.invalid>
+Installed-Size: @SIZE@
+Section: utils
+Priority: optional
+Homepage: https://github.com/StevenTomer/folderworx
+Depends: libc6 (>= 2.28), libstdc++6 (>= 8), libx11-6, libxext6, libxi6, libxrender1, libxtst6, libgl1, libfontconfig1, fontconfig, xdg-utils
+Recommends: fonts-dejavu-core | fonts-noto-core, network-manager, bluez
+Suggests: gnome-keyring | kwalletmanager
+Description: file manager for finding files and opening them
+ Works the same on Linux and on Android. Opens files on this computer, on
+ Windows shares, SFTP, FTP and WebDAV servers, on Google Drive and on
+ connected Android devices, and looks into archives.

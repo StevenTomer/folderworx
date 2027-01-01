@@ -75,6 +75,7 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
     override val unreadable get() = "They belong to the system or to other people."
     override val libraries = listOf(
         Library("libarchive", "Reads archives", "BSD-2-Clause", "https://libarchive.org"),
+        Library("zlib, bzip2, XZ Utils, Zstandard, LZ4, Mbed TLS", "Used by libarchive", "Zlib, bzip2, 0BSD, BSD-3-Clause, BSD-2-Clause, Apache-2.0", "https://libarchive.org"),
         Library("JNA", "Reaches the system’s own functions", "Apache-2.0", "https://github.com/java-native-access/jna"),
         Library("dbus-java", "Talks to the desktop, © David M. and others", "MIT", "https://github.com/hypfvieh/dbus-java"),
         Library("junixsocket", "Connects to the desktop, © Christian Kohlschütter", "Apache-2.0", "https://github.com/kohlschutter/junixsocket"),

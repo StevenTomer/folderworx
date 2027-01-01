@@ -50,7 +50,10 @@ import java.util.Properties
 private class Spot(private val file: File) {
     private val p = Properties().apply { runCatching { file.inputStream().use(::load) } }
     private fun n(k: String) = p.getProperty(k)?.toFloatOrNull()
-    val size = DpSize((n("width") ?: 1180f).coerceAtLeast(360f).dp, (n("height") ?: 760f).coerceAtLeast(300f).dp)
+    /** What is free between the panels, a little less for the frame. At first there is nothing to go by, later the screen may be a smaller one. */
+    private val room = runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull()
+    private fun fit(wanted: Float, least: Float, most: Int?) = wanted.coerceAtMost((most ?: 10_000) - 40f).coerceAtLeast(least).dp
+    val size = DpSize(fit(n("width") ?: 1180f, 360f, room?.width), fit(n("height") ?: 760f, 300f, room?.height))
     val position = n("x")?.let { x -> n("y")?.let { y -> WindowPosition(x.dp, y.dp) } }?.takeIf(::onScreen) ?: WindowPosition.PlatformDefault
     val placement = if (p.getProperty("large") == "true") WindowPlacement.Maximized else WindowPlacement.Floating
 

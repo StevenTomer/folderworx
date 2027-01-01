@@ -14,8 +14,8 @@ android {
         applicationId = "org.folderworx"
         minSdk = 30
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.4.0"
+        versionCode = providers.gradleProperty("folderworx.versionCode").get().toInt()
+        versionName = providers.gradleProperty("folderworx.version").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

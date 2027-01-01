@@ -44,6 +44,8 @@ class LinuxVolumes(private val home: String = Folders.home, private val mounts: 
     private fun isShown(m: Mount): Boolean {
         if (m.isPretend || m.path == "/" || m.path == home || m.path == "/home") return false
         if (listOf("/boot", "/efi", "/snap", "/var/", "/run/", "/sys", "/proc", "/dev", "/tmp", "/opt").any { m.path == it || m.path.startsWith(it.trimEnd('/') + "/") } && !m.path.startsWith("/run/media/")) return false
+        // Containers put single files in place this way, too.
+        if (!m.isNetwork && File(m.path).isFile) return false
         return m.isNetwork || m.source.startsWith("/dev/") || m.path.startsWith("/media/") || m.path.startsWith("/run/media/") || m.path.startsWith("/mnt/")
     }
 

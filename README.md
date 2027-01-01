@@ -42,6 +42,10 @@ folders.
 The server tests need a throwaway server, see [testserver](testserver/README.md). The archive tests run on a device
 or emulator: `./gradlew connectedDebugAndroidTest`. See [PLAN.md](PLAN.md) for the design.
 
+The Linux app: `./gradlew :desktop:run`, its tests: `./gradlew :desktop:test`. `packaging/linux.sh` makes the .deb, the .rpm
+and the portable .tar.gz in `build/packages`. They bring their own Java and libarchive, and run on 64-bit Intel and AMD
+systems with glibc 2.28 or later, such as Debian 10, Ubuntu 20.04, Fedora 29 and newer.
+
 ## License
 
 GNU General Public License, version 3. Parts of the SFTP and archive code are adapted from

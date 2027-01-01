@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.folderworx.FolderWorX</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>FolderWorX</name>
+  <summary>Find files and open them</summary>
+  <description>
+    <p>A file manager that is made for finding files and opening them. It works the same on Linux and on Android.</p>
+    <ul>
+      <li>Search that is always there, with filters by kind, date and size</li>
+      <li>Windows shares, SFTP, FTP, WebDAV and Google Drive, like any other folder</li>
+      <li>Files on your Android phone or tablet, over the network, a private Wi-Fi connection or Bluetooth</li>
+      <li>Archives, tabs, two folders side by side, compare and sync, storage used</li>
+    </ul>
+    <p>No ads, no accounts, no tracking.</p>
+  </description>
+  <launchable type="desktop-id">folderworx.desktop</launchable>
+  <url type="homepage">https://github.com/StevenTomer/folderworx</url>
+  <url type="bugtracker">https://github.com/StevenTomer/folderworx/issues</url>
+  <developer id="org.folderworx"><name>FolderWorX</name></developer>
+  <provides><binary>folderworx</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

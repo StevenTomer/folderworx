@@ -56,7 +56,8 @@ object LinuxArchives : ArchiveLibrary {
     private val lib: LibArchive by lazy {
         // Names in archives are turned into UTF-8 by way of the C library's idea of the language.
         runCatching { com.sun.jna.Function.getFunction("c", "setlocale").invokePointer(arrayOf<Any>(0, "C.UTF-8")) }
-        val names = listOfNotNull(System.getProperty("folderworx.libarchive"), "libarchive.so.13", "archive")
+        val own = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "libarchive.so.13") }?.takeIf { it.exists() }?.path
+        val names = listOfNotNull(own, "libarchive.so.13", "archive")
         names.firstNotNullOfOrNull { n -> try { Native.load(n, LibArchive::class.java) } catch (_: UnsatisfiedLinkError) { null } } ?: throw IOException("Archives can’t be read: libarchive is not installed.")
     }
 

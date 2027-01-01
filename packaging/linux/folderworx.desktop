@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=FolderWorX
+GenericName=File Manager
+Comment=Find files and open them, here, on servers and on your phone
+Exec=folderworx %U
+Icon=folderworx
+Terminal=false
+StartupNotify=true
+StartupWMClass=folderworx
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;explorer;SFTP;FTP;Samba;WebDAV;Android;phone;
+MimeType=inode/directory;
