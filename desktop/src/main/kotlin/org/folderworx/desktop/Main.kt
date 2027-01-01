@@ -23,6 +23,7 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.folderworx.ui.BrowserModel
 import org.folderworx.ui.Shell
 import org.folderworx.ui.pressed
@@ -62,7 +63,7 @@ fun before(k: KeyEvent, model: BrowserModel) {
 fun after(k: KeyEvent, model: BrowserModel, shell: Shell): Boolean = when {
     model.pressed(k, shell) -> true
     k.type != KeyEventType.KeyDown -> false
-    k.key == Key.Escape && model.dialog == null -> BackStack.back()
+    k.key == Key.Escape && model.dialog == null && model.graph.jobs.question.value == null -> BackStack.back()
     k.key == Key.Q && k.isCtrlPressed -> { shell.finish(); true }
     else -> false
 }
@@ -99,7 +100,14 @@ fun main(arguments: Array<String>) {
                 onDispose { window.removeWindowFocusListener(l) }
             }
             LaunchedEffect(Unit) {
-                snapshotFlow { Triple(state.size, state.position, state.placement) }.collectLatest { (s, p, x) -> kotlinx.coroutines.delay(500); launch(Dispatchers.IO) { spot.keep(s, p, x) } }
+                // The window manager can change a new window by the width of its frame. That is not for keeping, or it would shrink each time.
+                kotlinx.coroutines.delay(1500)
+                val first = state.size
+                val firstAt = state.position
+                snapshotFlow { Triple(state.size, state.position, state.placement) }.collectLatest { (s, p, x) ->
+                    kotlinx.coroutines.delay(300)
+                    withContext(Dispatchers.IO) { spot.keep(if (s == first) spot.size else s, if (p == firstAt && spot.position.isSpecified) spot.position else p, x) }
+                }
             }
             App(graph, model, shell, start)
         }

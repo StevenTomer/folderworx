@@ -30,12 +30,19 @@ class FilesTransfer(val files: List<File>, val cut: Boolean) : Transferable {
         val URIS = DataFlavor("text/uri-list;class=java.io.InputStream")
         val KDE = DataFlavor("application/x-kde-cutselection;class=java.io.InputStream")
 
+        init {
+            // Otherwise Java hides what other programs offer under these names.
+            (java.awt.datatransfer.SystemFlavorMap.getDefaultFlavorMap() as? java.awt.datatransfer.SystemFlavorMap)?.let { m ->
+                for (f in listOf(GNOME, KDE)) { m.addFlavorForUnencodedNative("${f.primaryType}/${f.subType}", f); m.addUnencodedNativeForFlavor(f, "${f.primaryType}/${f.subType}") }
+            }
+        }
+
         private fun text(t: Transferable, f: DataFlavor) = runCatching { if (t.isDataFlavorSupported(f)) (t.getTransferData(f) as InputStream).use { it.readBytes().decodeToString().trimEnd('\u0000') } else null }.getOrNull()
 
         /** The files another program is offering. Null if it offers something else. */
         fun read(t: Transferable): Clipboard? {
             val files = runCatching { if (t.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) (t.getTransferData(DataFlavor.javaFileListFlavor) as List<*>).filterIsInstance<File>() else null }.getOrNull()
-                ?: text(t, URIS)?.lines()?.mapNotNull { l -> runCatching { File(java.net.URI(l.trim()).also { require(it.scheme == "file") }.path) }.getOrNull() }
+                ?: (text(t, URIS) ?: text(t, GNOME)?.substringAfter('\n'))?.lines()?.mapNotNull { l -> runCatching { File(java.net.URI(l.trim()).also { require(it.scheme == "file") }.path) }.getOrNull() }
             if (files.isNullOrEmpty()) return null
             val cut = text(t, GNOME)?.startsWith("cut") == true || text(t, KDE)?.startsWith("1") == true
             return Clipboard(files.map { Location.local(it.path) }, cut)
@@ -50,6 +57,8 @@ object SystemClipboard {
         runCatching {
             if (c == null) board?.setContents(java.awt.datatransfer.StringSelection(""), null)
             else if (c.items.all { it.isLocal }) board?.setContents(FilesTransfer(c.items.map { File(it.path) }, c.cut), null)
+            // So that older files there are not taken for these.
+            else board?.setContents(java.awt.datatransfer.StringSelection(c.items.joinToString("\n")), null)
         }
     }
     fun files(): Clipboard? = runCatching { board?.getContents(null)?.let(FilesTransfer::read) }.getOrNull()

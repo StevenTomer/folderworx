@@ -307,8 +307,13 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     }
 
     fun paste(into: Location? = pane.folder) {
-        val c = clipboard ?: return
         val to = into ?: return
+        if (!graph.platform.hasMouse) return paste(clipboard ?: return, to)
+        // Another program may have put files there just now. Asking it can take a moment.
+        viewModelScope.launch { paste(withContext(Dispatchers.IO) { graph.platform.offered() } ?: clipboard ?: return@launch say("There are no files to paste."), to) }
+    }
+
+    private fun paste(c: Clipboard, to: Location) {
         transfer(c.items, to, c.cut)
         if (c.cut) { clipboard = null; graph.platform.offer(null) }
     }

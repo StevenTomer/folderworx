@@ -29,7 +29,6 @@ import org.folderworx.net.SmbFileSystem
 import org.folderworx.ops.Jobs
 import org.folderworx.ops.JobsHome
 import org.folderworx.ui.Platform
-import org.folderworx.vfs.LocalFileSystem
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.Vfs
 import java.io.File
@@ -48,7 +47,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     override val settings = Settings(PreferenceDataStoreFactory.create { File(config, "settings.preferences_pb") }) { Folders.own }
     override val prefs = settings.prefs.stateIn(scope, SharingStarted.Eagerly, null)
     override val volumes = LinuxVolumes(home, mounts)
-    private val local = LocalFileSystem { "You don’t have permission for “$it”." }
+    private val local = LinuxFileSystem(mounts)
     override val servers = ServerStore(data, FileVault(File(data, "key")))
     override val sftp = SftpFileSystem(servers)
     override val smb = SmbFileSystem(servers)

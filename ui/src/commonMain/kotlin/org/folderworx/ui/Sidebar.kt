@@ -91,7 +91,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (current || place != null && place == here) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                 .then(if (target != null) Modifier.dropTarget(target, drop) else Modifier)
-                .clickable(onClick = action).heightIn(min = if (model.graph.platform.hasMouse) 40.dp else 48.dp).padding(horizontal = 12.dp),
+                .clickable(onClick = action).heightIn(min = if (!model.graph.platform.hasMouse) 48.dp else if (note == null) 40.dp else 46.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -98,12 +98,14 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
         val from = source.location
         var target = destination.child(from.name)
         val there = vfs[target]
+        val asLink = source.isLink && from.isLocal && target.isLocal && there.linksAsLinks
+        val asFolder = source.isDir && !asLink
         var existing = there.stat(target)
         var replace = false
 
         if (existing != null) {
             val duplicate = target == from
-            if (!duplicate && source.isDir && existing.isDir) return merge(source, target, move)
+            if (!duplicate && asFolder && existing.isDir) return merge(source, target, move)
             val r = if (duplicate) Resolution.KEEP_BOTH else decide(source, existing)
             when {
                 r == Resolution.SKIP || r == Resolution.REPLACE_OLDER && source.modified <= existing.modified + TIME_SLACK -> {
@@ -111,7 +113,7 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
                     return false
                 }
                 // A file never replaces a folder, nor the other way round.
-                r == Resolution.KEEP_BOTH || source.isDir != existing.isDir -> {
+                r == Resolution.KEEP_BOTH || asFolder != existing.isDir -> {
                     target = freeName(target, source.isDir)
                     existing = null
                 }
@@ -133,6 +135,12 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
             }
         }
 
+        if (asLink) {
+            if (replace) replacing(target) { there.copyLink(from, target) } else there.copyLink(from, target)
+            if (move) vfs[from].delete(from, false)
+            finished(source, target, isTop, move, undoable = !replace)
+            return true
+        }
         if (source.isDir) {
             if (source.isLink) throw IOException("Links to folders are not copied.")
             there.mkdir(target)
@@ -221,6 +229,7 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
             val arrived = fs.stat(part)?.size
             // Files handed over by other apps may not say how big they are.
             if (arrived != copied || expected >= 0 && copied != expected) throw IOException("“${from.name}” did not copy completely.")
+            if (from.isLocal && target.isLocal) attempt(part, quiet = true) { fs.copyRights(from, part) }
             if (source.modified > 0) attempt(part, quiet = true) { fs.setModified(part, source.modified) }
             if (replace) replacing(target) { fs.rename(part, target) } else fs.rename(part, target)
             progress = progress.copy(bytes = before + copied)

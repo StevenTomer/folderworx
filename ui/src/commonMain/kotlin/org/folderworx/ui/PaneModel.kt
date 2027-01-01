@@ -349,7 +349,7 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
                     val fresh = ArrayList<Hit>()
                     val job = coroutineContext[Job]!!
                     withContext(Dispatchers.IO) {
-                        graph.vfs.walk(root) { e ->
+                        graph.vfs.walk(root, stay = true) { e ->
                             job.ensureActive()
                             // The current folder has just been searched as the first root.
                             if (here != null && root != here && e.location == here) return@walk false

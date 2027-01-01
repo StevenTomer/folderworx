@@ -148,4 +148,38 @@ class LinuxTest {
         assertTrue(c.cut)
         assertNull(FilesTransfer.read(java.awt.datatransfer.StringSelection("hello")))
     }
+
+    @Test fun copiesKeepProgramsAndLinks() {
+        val mounted = ArrayList(listOf(Mount("/dev/x", "/", "ext4", true)))
+        val linux = LinuxFileSystem { mounted }
+        val vfs = Vfs().register(Location.LOCAL, linux)
+        val a = tmp.newFolder("a"); val b = tmp.newFolder("b")
+        fun mode(f: File) = java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(f.toPath()))
+        val dir = File(a, "prog").apply { mkdir() }
+        File(dir, "run.sh").apply { writeText("#!/bin/sh"); setExecutable(true) }
+        File(dir, "secret").apply { writeText("s"); java.nio.file.Files.setPosixFilePermissions(toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
+        File(dir, "real").mkdir(); File(dir, "real/x").writeText("x")
+        java.nio.file.Files.createSymbolicLink(File(dir, "link").toPath(), File("real").toPath())
+        java.nio.file.Files.createSymbolicLink(File(dir, "broken").toPath(), File("nowhere").toPath())
+        fun copy(move: Boolean) = org.folderworx.ops.Transfer(vfs, object : org.folderworx.ops.Control {}).let { t -> if (move) t.move(listOf(here(dir)), here(b)) else t.copy(listOf(here(dir)), here(b)) }
+        assertEquals(emptyList<Any>(), copy(false).failures)
+        val c = File(b, "prog")
+        assertTrue(File(c, "run.sh").canExecute())
+        assertEquals("rw-------", mode(File(c, "secret")))
+        assertEquals("real", java.nio.file.Files.readSymbolicLink(File(c, "link").toPath()).toString())
+        assertEquals("nowhere", java.nio.file.Files.readSymbolicLink(File(c, "broken").toPath()).toString())
+        assertEquals("x", File(c, "link/x").readText())
+        assertTrue(File(dir, "real/x").exists())
+        // Looking through everything stays on this disk.
+        mounted += Mount("/dev/y", File(c, "real").path, "ext4", true)
+        fun names(stay: Boolean) = buildList { LinuxFileSystem { mounted }.let { f -> Vfs().register(Location.LOCAL, f).walk(here(c), stay) { add(it.name); true } } }
+        assertTrue("x" in names(false)); assertFalse("x" in names(true))
+    }
+
+    @Test fun pipesDontBlock() {
+        val pipe = File(tmp.root, "pipe")
+        org.junit.Assume.assumeTrue(ProcessBuilder("mkfifo", pipe.path).start().waitFor() == 0)
+        val e = runCatching { LinuxFileSystem().input(here(pipe)).read() }.exceptionOrNull()
+        assertTrue("$e", e is java.io.IOException && "ordinary" in e.message!!)
+    }
 }

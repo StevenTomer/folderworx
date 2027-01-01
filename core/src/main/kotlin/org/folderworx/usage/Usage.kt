@@ -20,7 +20,7 @@ class Usage(private val vfs: Vfs, val root: Location) {
 
     fun scan(checkpoint: () -> Unit) {
         sums[root.path] = Sum()
-        vfs.walk(root, { _, _ -> unreadable++ }) { e ->
+        vfs.walk(root, true, { _, _ -> unreadable++ }) { e ->
             checkpoint()
             val parent = e.location.parent!!.path
             // Many small files would fill the memory. Their total is still counted.

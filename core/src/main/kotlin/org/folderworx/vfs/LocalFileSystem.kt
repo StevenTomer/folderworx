@@ -15,8 +15,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
 /** Files on the device, SD cards and readable USB drives. */
-class LocalFileSystem(private val denied: (name: String) -> String = { "Android does not allow access to “$it”." }) : FileSystem {
-    private fun path(l: Location): Path = File(l.path).toPath()
+open class LocalFileSystem(private val denied: (name: String) -> String = { "Android does not allow access to “$it”." }) : FileSystem {
+    protected fun path(l: Location): Path = File(l.path).toPath()
 
     override fun list(dir: Location, onBatch: (List<Entry>) -> Unit) = translate(dir) {
         if (isBlocked(dir.path)) throw AccessException(BLOCKED)
@@ -47,6 +47,8 @@ class LocalFileSystem(private val denied: (name: String) -> String = { "Android 
 
     override fun open(location: Location, write: Boolean): FileHandle = translate(location) {
         if (!Files.exists(path(location))) throw NotFoundException(location)
+        // Reading a pipe or a device could wait forever.
+        if (Files.readAttributes(path(location), BasicFileAttributes::class.java).isOther) throw IOException("“${location.name}” is not an ordinary file.")
         val f = RandomAccessFile(location.path, if (write) "rw" else "r")
         object : FileHandle {
             override fun size() = f.length()

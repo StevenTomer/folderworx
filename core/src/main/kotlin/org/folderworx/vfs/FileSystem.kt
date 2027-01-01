@@ -63,6 +63,14 @@ interface FileSystem {
     /** Gives [to] the same access rights as [from], where there are any. */
     fun copyRights(from: Location, to: Location) {}
 
+    /** Whether a copied link stays a link, as is usual on a PC. */
+    val linksAsLinks: Boolean get() = false
+    /** Makes the same link at [to]. */
+    fun copyLink(from: Location, to: Location): Boolean = false
+
+    /** False for other disks, and for what only looks like files, when looking through all of a disk. */
+    fun belongs(dir: Location): Boolean = true
+
     /** Set when deleted things can be brought back on the server, to what it calls the place they go to. */
     val ownTrash: String? get() = null
     /** Puts a folder there with all that is in it. False if that isn't possible in one go. */

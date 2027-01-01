@@ -139,7 +139,7 @@ class XdgApps : Opener {
         for (t in XdgTypes.family(type)) {
             val not = k.removed[t].orEmpty().toSet()
             (k.defaults[t].orEmpty() + k.added[t].orEmpty()).mapNotNull { k.apps[it] }.filter { it.id !in not }.forEach(out::add)
-            k.apps.values.filter { a -> (t in a.types || t.substringBefore('/') + "/*" in a.types) && a.id !in not }.forEach(out::add)
+            k.apps.values.filter { a -> (t in a.types || t.substringBefore('/') + "/*" in a.types) && a.id !in not }.sortedBy { it.terminal }.forEach(out::add)
         }
         return out.toList()
     }
