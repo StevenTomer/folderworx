@@ -1,6 +1,5 @@
 package org.folderworx.link
 
-import android.annotation.SuppressLint
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -73,7 +72,6 @@ private class OwnKey(private val me: Identity) : X509ExtendedKeyManager() {
  * No authority vouches for a phone, so TLS only proves that the other side owns its key.
  * [greet] then decides whether that key belongs to a device the person has confirmed.
  */
-@SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
 private object AnyKey : X509ExtendedTrustManager() {
     override fun checkClientTrusted(c: Array<out X509Certificate>?, a: String?) = Unit
     override fun checkServerTrusted(c: Array<out X509Certificate>?, a: String?) = Unit

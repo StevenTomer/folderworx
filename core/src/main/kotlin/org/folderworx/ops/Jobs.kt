@@ -1,7 +1,5 @@
 package org.folderworx.ops
 
-import android.content.Context
-import android.media.MediaScannerConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -56,8 +54,16 @@ class Question(val source: Entry, val existing: Entry, val several: Boolean, pri
     fun reply(d: Decision?) { answer.complete(d) }
 }
 
+/** What the jobs need from the system they run on. */
+interface JobsHome {
+    /** Called while something is running for longer than a moment. */
+    fun stayOn()
+    /** Files on this device that are new, changed or gone. */
+    fun changed(paths: List<String>)
+}
+
 /** Runs file operations one after another, outliving the screens that start them. */
-class Jobs(private val context: Context, private val scope: CoroutineScope, private val vfs: Vfs, private val trash: Trash) {
+class Jobs(private val system: JobsHome, private val scope: CoroutineScope, private val vfs: Vfs, private val trash: Trash) {
     private val _jobs = MutableStateFlow<List<Job>>(emptyList())
     val jobs: StateFlow<List<Job>> = _jobs
     private val _question = MutableStateFlow<Question?>(null)
@@ -84,7 +90,7 @@ class Jobs(private val context: Context, private val scope: CoroutineScope, priv
         // Most work is over at once. Only what lasts needs a notification.
         scope.launch {
             delay(700)
-            if (_jobs.value.any { it.id == id && it.active }) TransferService.start(context)
+            if (_jobs.value.any { it.id == id && it.active }) system.stayOn()
         }
         return id
     }
@@ -115,7 +121,7 @@ class Jobs(private val context: Context, private val scope: CoroutineScope, priv
             edit(id) { if (it.state == JobState.PAUSED) it.copy(state = JobState.RUNNING, pauseReason = null) else it }
             wake.signalAll()
         }
-        TransferService.start(context)
+        system.stayOn()
     }
 
     fun cancel(id: Int) {
@@ -310,6 +316,6 @@ class Jobs(private val context: Context, private val scope: CoroutineScope, priv
     fun notifyChanged(touched: Set<Location>) {
         changes.tryEmit(touched.flatMapTo(HashSet()) { listOfNotNull(it, it.parent) })
         val local = touched.filter { it.isLocal }.map { it.path }
-        if (local.isNotEmpty()) MediaScannerConnection.scanFile(context, local.toTypedArray(), null, null)
+        if (local.isNotEmpty()) system.changed(local)
     }
 }

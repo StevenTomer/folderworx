@@ -3,6 +3,7 @@ package org.folderworx
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.folderworx.link.Host
+import org.folderworx.link.AndroidLinkHome
 import org.folderworx.link.Links
 import org.folderworx.link.Peer
 import org.folderworx.link.PeerFileSystem
@@ -29,7 +30,7 @@ import kotlin.random.Random
 @RunWith(AndroidJUnit4::class)
 class LinkOnDeviceTest {
     @Test fun pairsAndCopies() {
-        val a = Links.identity("test-a"); val b = Links.identity("test-b")
+        val a = AndroidLinkHome.identity("test-a"); val b = AndroidLinkHome.identity("test-b")
         val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "link").apply { deleteRecursively(); mkdirs() }
         val (x, y) = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { l -> val c = Socket(l.inetAddress, l.localPort); c to l.accept() }
         fun wrap(s: Socket) = StreamSocket(s.getInputStream(), s.getOutputStream()) { s.close() }

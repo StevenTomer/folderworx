@@ -41,7 +41,7 @@ fun main(a: Array<String>) {
             peers[g.id] = p
             p.ways = { i ->
                 when (i.readUnsignedByte()) {
-                    0 -> write { writeInt(0); writeByte(0) }
+                    0 -> write { writeInt(a[4].toInt()); writeByte(2); text("10.99.9.9"); text("10.77.0.2") }
                     else -> write { writeBoolean(true); text(a[1]); text(a[2]); text(a[3]); writeInt(a[4].toInt()) }
                 }
             }

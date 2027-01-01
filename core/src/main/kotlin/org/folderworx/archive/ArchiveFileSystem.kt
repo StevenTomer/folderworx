@@ -1,9 +1,5 @@
 package org.folderworx.archive
 
-import android.system.OsConstants
-import me.zhanghai.android.libarchive.Archive
-import me.zhanghai.android.libarchive.ArchiveEntry
-import me.zhanghai.android.libarchive.ArchiveException
 import org.folderworx.ops.Control
 import org.folderworx.vfs.AccessException
 import org.folderworx.vfs.Entry
@@ -18,7 +14,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -27,7 +22,7 @@ class ArchiveLocked(val archive: Location, val wrong: Boolean) :
     IOException(if (wrong) "That password does not fit “${archive.name}”." else "“${archive.name}” is protected by a password.")
 
 /** Looks into archives as if they were folders. Works for archives in any place, even inside other archives. */
-class ArchiveFileSystem(private val vfs: Vfs, private val cache: File) : FileSystem {
+class ArchiveFileSystem(private val vfs: Vfs, private val cache: File, private val library: ArchiveLibrary) : FileSystem {
     override val writable get() = false
     private val passwords = ConcurrentHashMap<String, String>()
     private val indexes = object : LinkedHashMap<String, Pair<String, ArchiveIndex>>(8, .75f, true) {
@@ -151,74 +146,25 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File) : FileSys
         }
     }
 
-    /**
-     * One pass over an archive with libarchive. The way its callbacks are set up is adapted from
-     * ReadArchive in Material Files, Copyright (c) 2023 Hai Zhang, GPL-3.0.
-     */
+    /** One pass over an archive. */
     private inner class Reader(private val archive: Location) : Closeable {
         private val handle = vfs[archive].open(archive)
-        private var position = 0L
-        private var order = 0
         private val raw = ArchiveNames.isSingleFile(archive.name)
+        private var order = 0
         private var closed = false
-        /** The current file is encrypted in a way libarchive can't undo. It can only do that for ZIP. */
+        /** The current file is encrypted in a way the library can't undo. */
         private var sealed = false
-        private val a: Long
-
-        init {
-            var made = 0L
-            try {
-                made = Archive.readNew()
-                a = made
-                Archive.setCharset(a, "UTF-8".toByteArray())
-                Archive.readSupportFilterAll(a)
-                if (raw) Archive.readSupportFormatRaw(a) else Archive.readSupportFormatAll(a)
-                Archive.readSetCallbackData(a, null)
-                val bytes = ByteArray(1 shl 17)
-                val buffer = ByteBuffer.allocateDirect(bytes.size)
-                Archive.readSetReadCallback<Any?>(a) { _, _ ->
-                    if (Thread.currentThread().isInterrupted) throw ArchiveException(OsConstants.EINTR, "interrupted")
-                    val n = guard { handle.read(position, bytes, 0, bytes.size) }
-                    if (n <= 0) null else {
-                        position += n
-                        buffer.clear()
-                        buffer.put(bytes, 0, n)
-                        buffer.flip()
-                        buffer
-                    }
-                }
-                Archive.readSetSkipCallback<Any?>(a) { _, _, n ->
-                    val to = minOf(position + n, guard { handle.size() })
-                    (to - position).also { position = to }
-                }
-                Archive.readSetSeekCallback<Any?>(a) { _, _, offset, whence ->
-                    position = when (whence) {
-                        OsConstants.SEEK_SET -> offset
-                        OsConstants.SEEK_CUR -> position + offset
-                        else -> guard { handle.size() } + offset
-                    }
-                    position
-                }
-                passwords[archive.toString()]?.let { Archive.readAddPassphrase(a, it.toByteArray()) }
-                Archive.readOpen1(a)
-            } catch (e: Exception) {
-                if (made != 0L) runCatching { Archive.readFree(made) }
-                runCatching { handle.close() }
-                throw translate(e)
-            }
-        }
-
-        private inline fun <T> guard(block: () -> T): T = try {
-            block()
-        } catch (e: IOException) {
-            throw ArchiveException(Archive.ERRNO_FATAL, e.message ?: "The archive could not be read.", e)
+        private val pass = try {
+            library.read(handle, raw, passwords[archive.toString()])
+        } catch (e: Exception) {
+            runCatching { handle.close() }
+            throw translate(e)
         }
 
         private fun translate(e: Exception): Exception {
-            if (e !is ArchiveException) return e
+            if (e !is ArchiveError) return e
             val text = e.message.orEmpty()
             return when {
-                e.code == OsConstants.EINTR -> InterruptedException()
                 "ncorrect passphrase" in text -> ArchiveLocked(archive, true)
                 "assphrase required" in text -> ArchiveLocked(archive, passwords[archive.toString()] != null)
                 "ncrypt" in text -> IOException("This kind of encryption is not supported.", e)
@@ -230,20 +176,12 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File) : FileSys
 
         fun next(): RawItem? {
             try {
-                val e = Archive.readNextHeader(a)
-                if (e == 0L) return null
+                val h = pass.next() ?: return null
                 val at = order++
-                val time = if (ArchiveEntry.mtimeIsSet(e)) ArchiveEntry.mtime(e) * 1000 else 0
                 // A lone compressed file does not say how big it is inside.
-                if (raw) return RawItem(at, ArchiveNames.withoutExtension(archive.name).toByteArray(), null, false, false, -1, time, false)
-                val type = ArchiveEntry.filetype(e)
-                val encrypted = ArchiveEntry.isDataEncrypted(e)
-                sealed = encrypted && Archive.format(a) and Archive.FORMAT_BASE_MASK != Archive.FORMAT_ZIP
-                return RawItem(
-                    at, ArchiveEntry.pathname(e) ?: ByteArray(0), ArchiveEntry.pathnameUtf8(e), type == ArchiveEntry.AE_IFDIR,
-                    type != ArchiveEntry.AE_IFDIR && type != ArchiveEntry.AE_IFREG && type != 0,
-                    if (ArchiveEntry.sizeIsSet(e)) ArchiveEntry.size(e) else -1, time, encrypted, sealed,
-                )
+                if (raw) return RawItem(at, ArchiveNames.withoutExtension(archive.name).toByteArray(), null, false, false, -1, h.modified, false)
+                sealed = h.sealed
+                return RawItem(at, h.name, h.utf8, h.isDir, h.isSpecial, h.size, h.modified, h.encrypted, h.sealed)
             } catch (e: Exception) {
                 throw translate(e)
             }
@@ -255,14 +193,7 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File) : FileSys
             override fun read(b: ByteArray, off: Int, len: Int): Int {
                 if (len == 0) return 0
                 if (sealed) throw IOException("This kind of encryption is not supported.")
-                val buffer = ByteBuffer.wrap(b, off, len)
-                try {
-                    Archive.readData(a, buffer)
-                } catch (e: Exception) {
-                    throw translate(e)
-                }
-                val n = buffer.position() - off
-                return if (n > 0) n else -1
+                return try { pass.read(b, off, len) } catch (e: Exception) { throw translate(e) }
             }
             override fun close() { if (closeAll) this@Reader.close() }
         }
@@ -270,7 +201,7 @@ class ArchiveFileSystem(private val vfs: Vfs, private val cache: File) : FileSys
         override fun close() {
             if (closed) return
             closed = true
-            runCatching { Archive.readFree(a) }
+            runCatching { pass.close() }
             handle.close()
         }
     }

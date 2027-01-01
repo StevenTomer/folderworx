@@ -43,7 +43,7 @@ class DeviceIndex(private val context: Context, private val vfs: Vfs) {
             q.literals.map { "$name LIKE ? ESCAPE '\\'" },
             q.literals.map { "%" + it.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" },
             limit, hidden,
-        ) { n -> q.matches(n) && (filter.kind == null || filter.kind == FileKind.FOLDER || matchesKind(filter.kind, n)) }
+        ) { n -> q.matches(n) && (filter.kind.let { it == null || it == FileKind.FOLDER || matchesKind(it, n) }) }
             .filter { filter.accepts(it) }
     }
 

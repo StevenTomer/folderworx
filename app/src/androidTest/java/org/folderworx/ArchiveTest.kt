@@ -1,6 +1,7 @@
 package org.folderworx
 
 import androidx.test.platform.app.InstrumentationRegistry
+import org.folderworx.archive.AndroidArchives
 import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.archive.ArchiveLocked
 import org.folderworx.archive.Packing
@@ -23,7 +24,7 @@ class ArchiveTest {
     private val assets = InstrumentationRegistry.getInstrumentation().context.assets
     private val dir = File(context.cacheDir, "archive-test")
     private val vfs = Vfs().register(Location.LOCAL, LocalFileSystem())
-    private val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "archive-test-unpacked")).also { vfs.register(Location.ARCHIVE, it) }
+    private val archives = ArchiveFileSystem(vfs, File(context.cacheDir, "archive-test-unpacked"), AndroidArchives).also { vfs.register(Location.ARCHIVE, it) }
     private val packing = Packing(vfs, archives)
     private val none = object : Control {}
     private val bigHash = "689ee8f9f3f1747f0a2315f7a5a9774824428f88a269ae58b7b2884bcbf8af31"

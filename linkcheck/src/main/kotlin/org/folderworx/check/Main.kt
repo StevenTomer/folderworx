@@ -114,17 +114,51 @@ private fun fast(p: Peer, me: Identity, host: String, port: Int, seconds: Int): 
     throw last ?: IOException("No answer")
 }
 
+/** What only matters when something doesn't work. It names addresses, so it stays in a file of its own on this computer. */
+private val details by lazy { java.io.File("details.txt").printWriter() }
+private val began = System.nanoTime()
+private fun detail(what: String) = synchronized(details) { details.println("%.2f ".format((System.nanoTime() - began) / 1e9) + what); details.flush() }
+
 private fun sameNetwork(p: Peer, me: Identity) {
     println("\n3. Is the phone on the same network?")
     try {
         val i = p.ask(Op.WAYS) { writeByte(0); writeInt(0); writeByte(0) }
         val port = i.readInt()
         val hosts = List(i.readUnsignedByte()) { i.text() }
+        detail("phone: port $port, addresses $hosts")
+        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp }.forEach { n -> detail("here: ${n.name} ${n.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().map { it.hostAddress }}") }
         if (port == 0 || hosts.isEmpty()) return result("Same network", "The phone is not on Wi-Fi.")
-        var last: IOException? = null
-        for (h in hosts) try { val c = fast(p, me, h, port, 4); result("Same network", "works, " + speed(c, 4).shown()); c.close(); return } catch (e: IOException) { last = e }
-        result("Same network", "The phone can't be reached that way: ${words(last!!)}")
-    } catch (e: Exception) { result("Same network", "failed: ${words(e)}") }
+        println("  Trying for up to 25 seconds...")
+        val start = System.nanoTime()
+        fun passed() = (System.nanoTime() - start) / 1e9
+        // All addresses at once, again and again, to tell "never" from "not at once".
+        val won = CompletableFuture<Pair<String, Socket>>()
+        val tries = hosts.map { h ->
+            Thread {
+                var n = 0
+                while (!won.isDone && passed() < 25) {
+                    val t = System.nanoTime()
+                    val s = Socket()
+                    val r = try { s.connect(InetSocketAddress(h, port), 1500); if (!won.complete(h to s)) s.close(); "connected" } catch (e: IOException) { s.close(); words(e) }
+                    detail("$h try ${++n}: $r after ${(System.nanoTime() - t) / 1_000_000} ms")
+                    if (r != "connected") Thread.sleep(300)
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        tries.forEach { it.join(28_000) }
+        if (!won.isDone) return result("Same network", "no answer in 25 s at any of ${hosts.size} addresses")
+        val (h, s) = won.get()
+        val after = passed()
+        detail("using $h")
+        s.tcpNoDelay = true
+        val tls = secure(s, true, me)
+        if (peerId(tls) != p.id) throw IOException("Another device answered.")
+        val c = p.attach(tls, true)
+        val one = speed(c, 5)
+        detail("speed $one")
+        result("Same network", "works after %.1f s, ".format(after) + one.shown() + " (${hosts.size} addresses)")
+        c.close()
+    } catch (e: Exception) { detail("failed: $e"); result("Same network", "failed: ${words(e)}") }
 }
 
 private fun privateWifi(p: Peer, me: Identity, wifi: PrivateWifi) {
@@ -151,7 +185,8 @@ private fun privateWifi(p: Peer, me: Identity, wifi: PrivateWifi) {
     }
 }
 
-fun main() {
+/** With the word "network", only the first three steps are done. */
+fun main(arguments: Array<String>) {
     val windows = System.getProperty("os.name").startsWith("Windows")
     val radio: Radio = if (windows) WindowsRadio() else LinuxRadio()
     val wifi: PrivateWifi = if (windows) WindowsWifi() else LinuxWifi()
@@ -168,7 +203,7 @@ fun main() {
         "Connect a device" in the list of places. Keep that screen open.
     """.trimIndent())
     question("\nPress Enter when it is open.")
-    try { check(radio, wifi) } catch (e: Exception) { result("Stopped", words(e)) }
+    try { check(radio, wifi, "network" in arguments) } catch (e: Exception) { result("Stopped", words(e)) }
     val version = if (windows) "${System.getProperty("os.name")} (${System.getProperty("os.version")})" else
         runCatching { java.io.File("/etc/os-release").readLines().first { it.startsWith("PRETTY_NAME=") }.substringAfter('=').trim('"') }.getOrDefault("Linux") + ", kernel " + System.getProperty("os.version")
     println("\n\n----- Copy from here -----\nSystem: $version")
@@ -178,7 +213,7 @@ fun main() {
     exitProcess(0)
 }
 
-private fun check(radio: Radio, wifi: PrivateWifi) {
+private fun check(radio: Radio, wifi: PrivateWifi, short: Boolean) {
     println("\n1. Finding the phone over Bluetooth")
     try { radio.check() } catch (e: IOException) { return result("Bluetooth", "not possible here: ${words(e)}") }
     val me = passingIdentity()
@@ -215,11 +250,12 @@ private fun check(radio: Radio, wifi: PrivateWifi) {
 
     peer?.let { p ->
         sameNetwork(p, me)
-        privateWifi(p, me, wifi)
+        if (!short) privateWifi(p, me, wifi)
         p.close()
         Thread.sleep(1500)
     }
 
+    if (short) return
     println("\n5. The other way round: the phone connects to this computer")
     val done = CompletableFuture<String>()
     var busy = false

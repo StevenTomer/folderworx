@@ -15,12 +15,12 @@ import java.util.concurrent.TimeUnit
  * for each connection and travel over the encrypted Bluetooth link, so nobody has to type or confirm anything.
  */
 @SuppressLint("MissingPermission") // Checked by the caller.
-class WifiDirect(private val context: Context) {
-    class Group(val name: String, val password: String, val address: String)
+class WifiDirect(private val context: Context) : PrivateWifi {
+    override val isAllowed get() = LinkPermissions.wifiDirect(context)
 
     private val manager by lazy { context.getSystemService(WifiP2pManager::class.java) }
     private var channel: WifiP2pManager.Channel? = null
-    @Volatile var isUp = false; private set
+    @Volatile override var isUp = false; private set
 
     private fun channel() = channel ?: manager?.initialize(context, Looper.getMainLooper()) { channel = null }?.also { channel = it }
 
@@ -55,20 +55,20 @@ class WifiDirect(private val context: Context) {
     private fun random(n: Int): String { val r = SecureRandom(); return String(CharArray(n) { LETTERS[r.nextInt(LETTERS.length)] }) }
 
     @Synchronized
-    fun open(): Group? {
+    override fun open(): PrivateWifi.Group? {
         val name = "DIRECT-${random(2)}-FolderWorX"
         val password = random(20)
         // 5 GHz is several times faster, but not every device or country has it.
         for (band in listOf(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, WifiP2pConfig.GROUP_OWNER_BAND_AUTO)) {
             val config = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password).setGroupOperatingBand(band).enablePersistentMode(false).build()
-            if (act { m, c, l -> m.createGroup(c, config, l) }) formed(8)?.let { isUp = true; return Group(name, password, it) }
+            if (act { m, c, l -> m.createGroup(c, config, l) }) formed(8)?.let { isUp = true; return PrivateWifi.Group(name, password, it) }
             act { m, c, l -> m.removeGroup(c, l) }
         }
         return null
     }
 
     @Synchronized
-    fun join(name: String, password: String): Boolean {
+    override fun join(name: String, password: String): Boolean {
         val config = runCatching { WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(password).enablePersistentMode(false).build() }.getOrNull() ?: return false
         repeat(2) {
             if (act { m, c, l -> m.connect(c, config, l) } && formed(20) != null) { isUp = true; return true }
@@ -78,7 +78,7 @@ class WifiDirect(private val context: Context) {
     }
 
     @Synchronized
-    fun leave() {
+    override fun leave() {
         if (!isUp) return
         isUp = false
         act { m, c, l -> m.removeGroup(c, l) }

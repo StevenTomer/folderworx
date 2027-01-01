@@ -1,23 +1,11 @@
 package org.folderworx.link
 
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothServerSocket
-import android.bluetooth.BluetoothSocket
-import android.content.Context
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.folderworx.data.Volumes
 import org.folderworx.vfs.FileSystem
 import org.folderworx.vfs.Location
 import org.json.JSONArray
@@ -30,11 +18,6 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.cert.X509Certificate
-import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -55,12 +38,12 @@ class CodeQuestion(val name: String, val code: String) {
  * Connections to other devices running FolderWorX. Bluetooth finds the device and carries the first
  * words; the data then moves to Wi-Fi when there is a way, and back to Bluetooth when there is not.
  */
-@SuppressLint("MissingPermission") // Every entry point checks LinkPermissions first.
-class Links(private val context: Context, private val scope: CoroutineScope, local: FileSystem, private val volumes: Volumes) {
-    private val file = File(context.filesDir, "devices.json")
-    private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
-    private val host = Host(local) { volumes.list().map { SharedVolume(it.name.replace('/', ' '), it.location.path) } }
-    private val direct = WifiDirect(context)
+class Links(
+    /** Where the confirmed devices are kept. */
+    private val file: File, private val scope: CoroutineScope, local: FileSystem, volumes: () -> List<SharedVolume>,
+    private val radio: Radio, private val direct: PrivateWifi, private val home: LinkHome,
+) {
+    private val host = Host(local) { volumes().map { SharedVolume(it.name.replace('/', ' '), it.path) } }
 
     private val _known = MutableStateFlow<List<KnownDevice>>(emptyList())
     val known: StateFlow<List<KnownDevice>> = _known
@@ -102,20 +85,20 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
         fresh.renameTo(file)
     }
 
-    val hasBluetooth get() = adapter != null
-    val isOn get() = adapter?.isEnabled == true
-    val myName: String get() = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.ifBlank { null } ?: Build.MODEL
-    /** Android's Bluetooth settings can give the device another name. */
-    fun bluetoothName(): String? = runCatching { adapter?.name }.getOrNull()
+    val hasBluetooth get() = radio.exists
+    val isOn get() = radio.isOn
+    val myName: String get() = home.name
+    /** The system's Bluetooth settings can give the device another name. */
+    fun bluetoothName(): String? = radio.name
     fun nameOf(id: String) = _known.value.find { it.id == id }?.name ?: "Device"
 
-    private val me: Identity by lazy { identity(ALIAS) }
+    private val me: Identity by lazy { home.identity() }
 
     // Listening
 
-    val wanted get() = (_sharing.value || expecting || peers.isNotEmpty()) && LinkPermissions.bluetooth(context)
+    val wanted get() = (_sharing.value || expecting || peers.isNotEmpty()) && radio.isAllowed
     private var listening = false
-    private var bluetoothDoor: BluetoothServerSocket? = null
+    private var bluetoothDoor: RadioDoor? = null
     private var wifiDoor: ServerSocket? = null
 
     fun setSharing(on: Boolean) {
@@ -126,7 +109,7 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
 
     /** Starts or stops listening, and the notification that goes with it. */
     fun refresh() {
-        if (wanted) LinkService.start(context) else LinkService.stop(context)
+        home.stayOn(wanted)
         synchronized(this) {
             if (wanted == listening) return
             listening = wanted
@@ -143,10 +126,9 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
 
     private fun listenBluetooth() {
         while (listening) try {
-            // Not Android's own pairing: the keys are checked by FolderWorX, with one question instead of two.
-            val door = adapter?.takeIf { it.isEnabled }?.listenUsingInsecureRfcommWithServiceRecord("FolderWorX", SERVICE) ?: throw IOException("Bluetooth is off")
+            val door = radio.listen()
             bluetoothDoor = door
-            door.use { while (listening) { val s = it.accept(); work.execute { runCatching { meet(s, false) } } } }
+            door.use { while (listening) { val c = it.accept(); work.execute { runCatching { meet(c, false) } } } }
         } catch (_: Exception) {
             if (listening) Thread.sleep(3000) // Switched off for now, perhaps.
         }
@@ -164,15 +146,14 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
 
     // Meeting
 
-    private fun streams(s: BluetoothSocket) = StreamSocket(s.inputStream, s.outputStream) { s.close() }
-
     /** Bluetooth: any device may knock, but only a confirmed one gets in, and only while sharing is on or it is connected anyway. */
-    private fun meet(s: BluetoothSocket, client: Boolean): Peer {
+    private fun meet(c: RadioConnection, client: Boolean): Peer {
+        val s = c.socket
         val stop = timer.schedule({ runCatching { s.close() } }, 100, TimeUnit.SECONDS)
         try {
-            val tls = secure(streams(s), client, me)
+            val tls = secure(s, client, me)
             val g = greet(tls, client, me, myName, { id -> _known.value.any { it.id == id } && (client || _sharing.value || expecting || peers.containsKey(id)) }, { expecting }, ::confirm)
-            val address = s.remoteDevice.address
+            val address = c.address
             val old = _known.value.find { it.id == g.id }
             if (g.isNew || old?.name != g.name || old.address != address) {
                 _known.update { l -> l.filter { it.id != g.id } + KnownDevice(g.id, g.name, address) }
@@ -237,20 +218,16 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
 
     /** Connects to a device by its Bluetooth address, for the first time or again. */
     fun connect(address: String): Peer {
-        val a = adapter ?: throw IOException("This device has no Bluetooth.")
-        if (!LinkPermissions.bluetooth(context)) throw IOException("Android has not allowed FolderWorX to use Bluetooth.")
-        if (!a.isEnabled) throw IOException("Bluetooth is switched off.")
-        val d: BluetoothDevice = a.getRemoteDevice(address)
-        if (LinkPermissions.search(context)) runCatching { a.cancelDiscovery() }
-        val name = _known.value.find { it.address == address }?.name ?: runCatching { d.name }.getOrNull() ?: "The device"
-        val s = d.createInsecureRfcommSocketToServiceRecord(SERVICE)
-        try {
-            s.connect()
+        if (!radio.exists) throw IOException("This device has no Bluetooth.")
+        if (!radio.isAllowed) throw IOException("${home.system} has not allowed FolderWorX to use Bluetooth.")
+        if (!radio.isOn) throw IOException("Bluetooth is switched off.")
+        val name = _known.value.find { it.address == address }?.name ?: radio.nameOf(address) ?: "The device"
+        val s = try {
+            radio.connect(address)
         } catch (e: IOException) {
-            runCatching { s.close() }
             throw IOException("“$name” does not answer. Bring it near, open FolderWorX on it, and switch on “Let my devices connect”.", e)
         }
-        return meet(s, true)
+        return meet(RadioConnection(s, address), true)
     }
 
     /** For the file system: the device, connecting if necessary. */
@@ -305,14 +282,14 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
             reach(p, List(theirs.readUnsignedByte()) { theirs.text() }, port, 1500)
             if (p.isFast || !p.isUp) return
             // Otherwise a private one between the two. Either may be the one that can open it.
-            if (LinkPermissions.wifiDirect(context)) direct.open()?.let { g ->
+            if (direct.isAllowed) direct.open()?.let { g ->
                 changed()
                 p.ask(Op.WAYS, again = false) { writeByte(JOIN_MINE); text(g.name); text(g.password); text(g.address); writeInt(port()) }
                 if (p.isFast) return
                 direct.leave()
             }
             val o = p.ask(Op.WAYS, again = false) { writeByte(OPEN_YOURS) }
-            if (o.readBoolean() && LinkPermissions.wifiDirect(context)) {
+            if (o.readBoolean() && direct.isAllowed) {
                 val name = o.text(); val password = o.text(); val address = o.text(); val at = o.readInt()
                 if (direct.join(name, password)) reach(p, listOf(address), at, 5000)
             }
@@ -332,24 +309,23 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
         }
         JOIN_MINE -> {
             val name = i.text(); val password = i.text(); val address = i.text(); val port = i.readInt()
-            if (LinkPermissions.wifiDirect(context) && direct.join(name, password)) reach(p, listOf(address), port, 5000)
+            if (direct.isAllowed && direct.join(name, password)) reach(p, listOf(address), port, 5000)
             if (!p.isFast) direct.leave()
             ByteArray(0)
         }
         else -> {
-            val g = if (LinkPermissions.wifiDirect(context)) direct.open() else null
+            val g = if (direct.isAllowed) direct.open() else null
             bytes { writeBoolean(g != null); if (g != null) { text(g.name); text(g.password); text(g.address); writeInt(port()) } }
         }
     }
 
     // Copying goes on with the screen off, on both sides.
-    private val lock by lazy { context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "folderworx:link").apply { setReferenceCounted(false) } }
     @Volatile private var awake: Long? = null
     private fun inUse(p: Peer) {
         val now = System.nanoTime()
         awake?.let { if (now - it < TimeUnit.SECONDS.toNanos(10)) return }
         awake = now
-        runCatching { lock.acquire(60_000) }
+        home.stayAwake()
         // Wi-Fi may have become possible, or possible again.
         if (!p.isFast && p.id in dialed && now - (tried[p.id] ?: now) > TimeUnit.SECONDS.toNanos(45)) work.execute { speedUp(p) }
     }
@@ -358,24 +334,11 @@ class Links(private val context: Context, private val scope: CoroutineScope, loc
     fun resume() { if (wanted) scope.launch(Dispatchers.IO) { refresh() } }
 
     companion object {
-        private val SERVICE: UUID = UUID.fromString("5b0f6c1e-3b7a-4a86-9a1c-f0d1de12f0c5")
-        private const val ALIAS = "device-link"
+        /** Devices find FolderWorX under this number. */
+        val SERVICE: UUID = UUID.fromString("5b0f6c1e-3b7a-4a86-9a1c-f0d1de12f0c5")
         private const val SAME_NETWORK = 0
         private const val JOIN_MINE = 1
         private const val OPEN_YOURS = 2
-        /** The key is made on first use and can't leave the device. */
-        fun identity(alias: String): Identity {
-            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            if (!ks.containsAlias(alias)) KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
-                initialize(
-                    KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).setCertificateSubject(javax.security.auth.x500.X500Principal("CN=FolderWorX")).build(),
-                )
-                generateKeyPair()
-            }
-            return Identity(ks.getKey(alias, null) as PrivateKey, ks.getCertificate(alias) as X509Certificate)
-        }
-
         fun at(id: String, path: String = "/") = Location(Location.PEER, id, path)
     }
 }

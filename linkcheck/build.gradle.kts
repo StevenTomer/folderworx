@@ -8,7 +8,7 @@ kotlin { jvmToolchain(21) }
 
 // The phone's own code, as it is, so that the check talks exactly as the app does.
 val shared = tasks.register<Sync>("shared") {
-    from("../app/src/main/java") {
+    from("../core/src/main/kotlin") {
         include("org/folderworx/link/Channel.kt", "org/folderworx/link/Peer.kt", "org/folderworx/link/Secure.kt")
         include("org/folderworx/vfs/FileSystem.kt", "org/folderworx/vfs/Location.kt")
     }
