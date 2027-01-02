@@ -68,7 +68,7 @@ class TransferTest {
     private fun run(answer: Resolution = Resolution.SKIP) = Transfer(vfs, object : Control {
         override fun conflict(source: Entry, existing: Entry) = Decision(answer)
     })
-    private fun File.tree() = walkTopDown().filter { it != this }.map { it.relativeTo(this).path }.sorted().toList()
+    private fun File.tree() = walkTopDown().filter { it != this }.map { it.relativeTo(this).invariantSeparatorsPath }.sorted().toList()
 
     @Test fun copiesTreesAndKeepsTimes() {
         a.put("d/x/1.txt").setLastModified(1_000_000_000_000)
@@ -164,7 +164,7 @@ class TransferTest {
     }
 
     @Test fun trashAndRestore() {
-        val trash = org.folderworx.ops.FolderTrash(local) { listOf(tmp.root.path) }
+        val trash = org.folderworx.ops.FolderTrash(local) { listOf(Location.local(tmp.root.path).path) }
         val f = a.put("d/f", "data")
         val t = trash.put(File(a, "d").loc())
         assertFalse(f.exists())

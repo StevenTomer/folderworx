@@ -22,7 +22,7 @@ enum class Settle { REPLACE, KEEP_BOTH, LATER }
  * Nobody tells us when a program is done with a file, so copies are looked after until the app ends, and
  * again when it is back. One with changes that could not be sent stays until they are.
  */
-class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs: Jobs, private val rescue: () -> File, private val failed: (name: String, why: String) -> Unit = { _, _ -> }, private val settle: (Clash) -> Settle) {
+class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs: Jobs, private val rescue: () -> File, private val fitting: (String) -> String = { it }, private val failed: (name: String, why: String) -> Unit = { _, _ -> }, private val settle: (Clash) -> Settle) {
     private data class Stamp(val size: Long, val time: Long)
 
     private class Copy(val dir: File, val file: File, var of: Location) {
@@ -74,7 +74,7 @@ class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs:
         if (now.size > folder.usableSpace) throw IOException("Not enough free space on this computer for “${l.name}”.")
         val dir = File(folder, UUID.randomUUID().toString()).apply { mkdir() }
         try {
-            val c = Copy(dir, File(dir, localName(l.name)), l)
+            val c = Copy(dir, File(dir, localName(fitting(l.name))), l)
             var got = 0L
             vfs[l].input(l).use { i ->
                 c.file.outputStream().use { o ->
@@ -101,7 +101,7 @@ class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs:
             synchronized(copies) { copies += c }
             return c.file
         } catch (e: Exception) {
-            dir.deleteRecursively()
+            clear(dir)
             throw e
         }
     }
@@ -181,7 +181,7 @@ class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs:
         val to = (sequenceOf(c.file.name) + generateSequence(2) { it + 1 }.map { Transfer.numbered(c.file.name, it, false) }).map { File(dir, it) }.first { !it.exists() }
         c.file.copyTo(to)
         synchronized(copies) { copies -= c }
-        c.dir.deleteRecursively()
+        clear(c.dir)
         return Outcome(0, 0, listOf(Failure(c.of, "The server of “${c.of.name}” is no longer in your list. Your changed version is in ${dir.name} as “${to.name}”.")), emptyList(), emptyList())
     }
 
@@ -202,8 +202,8 @@ class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs:
             val finished = c != null && (c.fixed || !c.file.exists() || c.now() == c.here && !c.sending)
             when {
                 // Without a note it never arrived completely. A young one may be arriving right now.
-                c == null -> if (now - d.lastModified() > 3_600_000) d.deleteRecursively()
-                finished && now - c.used > 2 * 86_400_000L -> d.deleteRecursively()
+                c == null -> if (now - d.lastModified() > 3_600_000) clear(d)
+                finished && now - c.used > 2 * 86_400_000L -> clear(d)
                 else -> synchronized(copies) { copies += c }
             }
         }
@@ -211,6 +211,8 @@ class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs:
 
     private companion object {
         const val NOTE = ".folderworx"
+        /** Windows does not delete files that are marked as read-only. */
+        fun clear(dir: File) { dir.listFiles()?.forEach { it.setWritable(true) }; dir.deleteRecursively() }
         fun put(s: Stamp): JSONObject = JSONObject().put("size", s.size).put("time", s.time)
         fun stamp(o: JSONObject) = Stamp(o.getLong("size"), o.getLong("time"))
 

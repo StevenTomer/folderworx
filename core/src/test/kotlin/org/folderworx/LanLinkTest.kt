@@ -179,10 +179,10 @@ class LanLinkTest {
     @Test fun theWholeDiskButNotEverything() {
         val air = Air(); val dir = tmp.newFolder("x"); File(dir, "f").writeText("1"); val secret = tmp.newFolder("no"); File(secret, "s").writeText("2")
         java.nio.file.Files.createSymbolicLink(File(dir, "way").toPath(), secret.toPath())
-        val a = Device(air, "Phone", emptyList()); val b = Device(air, "PC", listOf(SharedVolume("Whole disk", "/"))) { !it.startsWith(secret.canonicalPath) }
+        val a = Device(air, "Phone", emptyList()); val b = Device(air, "PC", listOf(SharedVolume("Whole disk", if (Location.isWindows) "/C:" else "/"))) { !it.startsWith(secret.canonicalPath, Location.isWindows) }
         pair(a, b).getOrThrow()
-        fun at(f: File) = Links.at(b.me.id, "/Whole disk" + f.path)
-        assertTrue(a.files.listAll(Links.at(b.me.id, "/Whole disk")).any { it.name == "usr" })
+        fun at(f: File) = Links.at(b.me.id, "/Whole disk" + Location.local(f.path).path.removePrefix("/C:"))
+        assertTrue(a.files.listAll(Links.at(b.me.id, "/Whole disk")).any { it.name == if (Location.isWindows) "Windows" else "usr" })
         assertEquals("1", a.files.input(at(File(dir, "f"))).use { it.readBytes() }.decodeToString())
         for (f in listOf(File(secret, "s"), File(dir, "way/s"))) assertTrue(runCatching { a.files.input(at(f)).use { it.readBytes() } }.exceptionOrNull() is AccessException)
         assertTrue(runCatching { a.files.delete(Links.at(b.me.id, "/Whole disk"), true) }.exceptionOrNull() is AccessException)

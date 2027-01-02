@@ -55,7 +55,11 @@ private interface LibArchive : Library {
 object NativeArchives : ArchiveLibrary {
     private val lib: LibArchive by lazy {
         // Names in archives are turned into UTF-8 by way of the C library's idea of the language.
-        runCatching { if (isWindows) com.sun.jna.Function.getFunction("ucrtbase", "setlocale").invokePointer(arrayOf<Any>(0, ".UTF-8")) else com.sun.jna.Function.getFunction("c", "setlocale").invokePointer(arrayOf<Any>(0, "C.UTF-8")) }
+        runCatching {
+            // 2 is LC_CTYPE there: how text is stored, and nothing else.
+            if (isWindows) com.sun.jna.Function.getFunction("ucrtbase", "setlocale").invokePointer(arrayOf<Any>(2, ".UTF-8"))
+            else com.sun.jna.Function.getFunction("c", "setlocale").invokePointer(arrayOf<Any>(0, "C.UTF-8"))
+        }
         val file = if (isWindows) "archive.dll" else "libarchive.so.13"
         val own = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, file) }?.takeIf { it.exists() }?.path
         // Windows has an old one of its own, which is not for others.

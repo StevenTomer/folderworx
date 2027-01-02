@@ -26,10 +26,10 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
 
     /** Unpacks everything into a new folder named after the archive. */
     fun extractAll(archive: Location, to: Location, control: Control): Outcome {
-        val dir = free(to.child(ArchiveNames.withoutExtension(archive.name)), true)
+        val dir = free(to.child(vfs[to].fitting(ArchiveNames.withoutExtension(archive.name))), true)
         vfs[dir].mkdir(dir)
         val top = archives.index(archive).children["/"].orEmpty()
-        return extract(archive, top.associate { it.path to dir.child(it.path.drop(1)) }, control).copy(created = listOf(dir))
+        return extract(archive, top.associate { it.path to dir.child(vfs[dir].fitting(it.path.drop(1))) }, control).copy(created = listOf(dir))
     }
 
     /** Unpacks some files and folders. Nothing already there is replaced; a taken name gets a number. */
@@ -37,7 +37,7 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
         val index = archives.index(archive)
         val targets = paths.associateWith { p ->
             val i = index.items[p] ?: throw NotFoundException(Location(Location.ARCHIVE, archive.toString(), p))
-            free(to.child(p.substringAfterLast('/')), i.isDir)
+            free(to.child(vfs[to].fitting(p.substringAfterLast('/'))), i.isDir)
         }
         return extract(archive, targets, control).copy(created = targets.values.toList())
     }
@@ -48,7 +48,7 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
         fun target(path: String): Location? {
             var up = path
             while (up.isNotEmpty()) {
-                targets[up]?.let { t -> return path.substring(up.length).split('/').filter { it.isNotEmpty() }.fold(t) { l, s -> l.child(s) } }
+                targets[up]?.let { t -> return path.substring(up.length).split('/').filter { it.isNotEmpty() }.fold(t) { l, s -> l.child(vfs[t].fitting(s)) } }
                 up = up.substringBeforeLast('/')
             }
             return null
@@ -60,7 +60,8 @@ class Packing(private val vfs: Vfs, private val archives: ArchiveFileSystem) {
         val failures = ArrayList<Failure>()
         if (index.unsafe > 0) failures += Failure(archive, "${index.unsafe} entries with unsafe names were left out.")
         val dirs = wanted.filter { it.isDir }.sortedBy { it.path.length }
-        for (d in dirs) fs.mkdir(target(d.path)!!)
+        // "Files" and "files" are one folder where case makes no difference.
+        for (d in dirs) target(d.path)!!.let { t -> if (fs.stat(t)?.isDir != true) fs.mkdir(t) }
         var files = 0
         var bytes = 0L
         val links = ArrayList<ArchiveItem>()

@@ -142,7 +142,7 @@ class SyncPlan(val from: Location, val to: Location, val steps: List<Step>) {
         var copied = 0L
         for (s in steps) {
             control.checkpoint()
-            val target = s.path.split('/').fold(to) { l, n -> l.child(n) }
+            val target = s.path.split('/').fold(to) { l, n -> l.child(vfs[to].fitting(n)) }
             val inner = object : Control {
                 override fun checkpoint() = control.checkpoint()
                 override fun progress(p: Progress) = control.progress(p.copy(files = done, totalFiles = steps.size, bytes = copied + p.bytes, totalBytes = maxOf(bytes, copied + p.bytes)))

@@ -80,12 +80,14 @@ open class LocalFileSystem(private val denied: (name: String) -> String = { "And
         if (Files.exists(target, NOFOLLOW_LINKS) && !(from.path.equals(to.path, ignoreCase = true) && Files.isSameFile(source, target))) {
             throw ExistsException(to)
         }
-        // File.renameTo is a plain rename(2): it never falls back to a silent copy.
-        if (!source.toFile().renameTo(target.toFile())) {
+        if (!move(source, target)) {
             if (!Files.exists(source, NOFOLLOW_LINKS)) throw NotFoundException(from)
             throw IOException("Could not rename “${from.name}”.")
         }
     }
+
+    /** File.renameTo is a plain rename(2): it never falls back to a silent copy. */
+    protected open fun move(source: Path, target: Path) = source.toFile().renameTo(target.toFile())
 
     override fun delete(location: Location, isDir: Boolean): Unit = translate(location) { Files.delete(path(location)) }
 

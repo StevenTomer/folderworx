@@ -47,6 +47,8 @@ interface LinkHome {
     fun identity(): Identity
     /** Whether to keep running in the background for other devices. */
     fun stayOn(on: Boolean)
+    /** Whether another device is connected right now. */
+    fun connected(on: Boolean) {}
     /** For the next minute. */
     fun stayAwake()
 }

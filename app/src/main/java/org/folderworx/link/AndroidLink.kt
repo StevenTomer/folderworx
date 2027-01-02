@@ -3,6 +3,7 @@ package org.folderworx.link
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -50,6 +51,11 @@ class AndroidLinkHome(private val context: Context) : LinkHome {
     override fun identity() = identity("device-link")
     override fun stayOn(on: Boolean) = if (on) LinkService.start(context) else LinkService.stop(context)
     private val lock by lazy { context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "folderworx:link").apply { setReferenceCounted(false) } }
+    /** Otherwise Wi-Fi sleeps between two looks at the network, and the other device waits, or finds nobody. */
+    @Suppress("DEPRECATION") // The newer kind only works while the screen is on.
+    private val wifi by lazy { context.applicationContext.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "folderworx:link")?.apply { setReferenceCounted(false) } }
+    @Synchronized
+    override fun connected(on: Boolean) { runCatching { wifi?.let { if (on && !it.isHeld) it.acquire() else if (!on && it.isHeld) it.release() } } }
     override fun stayAwake() { runCatching { lock.acquire(60_000) } }
 
     companion object {

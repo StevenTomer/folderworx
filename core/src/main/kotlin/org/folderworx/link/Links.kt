@@ -270,6 +270,7 @@ class Links(
 
     private fun changed() {
         _up.value = peers.values.filter { it.isUp }.associate { it.id to if (!it.isFast) Speed.BLUETOOTH else if (direct.isUp) Speed.DIRECT else Speed.WIFI }
+        home.connected(_up.value.isNotEmpty())
     }
 
     // Reaching out

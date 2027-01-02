@@ -157,9 +157,13 @@ class DesktopShell(private val graph: DesktopGraph, private val say: (String) ->
     private fun start(e: Entry, app: String, failed: () -> Unit): Boolean {
         if (e.location.isLocal) return graph.opener.start(app, e.location.path).also { if (!it) failed() }
         if (!graph.opener.has(app)) return false
-        graph.borrowed.open(e) { if (!graph.opener.start(app, it.path)) failed() }
+        graph.borrowed.open(e) { if (Location.isWindows) fromElsewhere(it); if (!graph.opener.start(app, it.path)) failed() }
         return true
     }
+
+    /** Windows then warns before it runs a program that came from a server or another device, as after a download. */
+    private fun fromElsewhere(f: File) { if (f.extension.lowercase() in RISKY) runCatching { File(f.path + ":Zone.Identifier").writeText("[ZoneTransfer]\r\nZoneId=3\r\n") } }
+    private val RISKY = setOf("exe", "com", "scr", "pif", "msi", "msp", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "jar", "lnk", "url", "reg", "cpl", "msc", "appx", "msix", "appinstaller")
 
     override fun share(entries: List<Entry>) {}
     override fun accept(event: DragAndDropEvent): (() -> List<Location>)? = FilesTransfer.read(event.awtTransferable)?.let { c -> { c.items } }

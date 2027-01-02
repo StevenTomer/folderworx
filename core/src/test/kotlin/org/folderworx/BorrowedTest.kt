@@ -14,6 +14,7 @@ import org.folderworx.vfs.FileSystem
 import org.folderworx.vfs.LocalFileSystem
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.Vfs
+import org.folderworx.vfs.moveOver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -57,7 +58,7 @@ class BorrowedTest {
     private fun on(name: String, text: String) = File(server, name).apply { writeText(text); setLastModified(1_700_000_000_000) }
     private fun Borrowed.get(name: String): File {
         val f = CompletableFuture<File>()
-        open(Entry(Location(Location.SFTP, "s", File(server, name).path), false)) { f.complete(it) }
+        open(Entry(Location(Location.SFTP, "s", Location.local(File(server, name).path).path), false)) { f.complete(it) }
         return f.get(5, TimeUnit.SECONDS).also { idle() }
     }
     private fun Borrowed.settle(rounds: Int = 2) { repeat(rounds) { look() }; idle() }
@@ -76,7 +77,7 @@ class BorrowedTest {
         b.settle()
         assertEquals("one and two", far.readText())
         // Again, now the way most editors do it: a new file takes the place of the old one.
-        File(f.parentFile, "x.tmp").apply { writeText("three") }.renameTo(f)
+        File(f.parentFile, "x.tmp").apply { writeText("three") }.moveOver(f)
         b.settle(3)
         assertEquals("three", far.readText())
         assertTrue(asked.isEmpty())
@@ -163,7 +164,7 @@ class BorrowedTest {
         far.fixed = true
         val b = borrowed()
         val f = b.get("a.docx")
-        assertFalse(java.nio.file.Files.getPosixFilePermissions(f.toPath()).contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE))
+        assertFalse(if (Location.isWindows) f.canWrite() else java.nio.file.Files.getPosixFilePermissions(f.toPath()).contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE))
         f.setWritable(true)
         f.writeText("x")
         b.settle(3)

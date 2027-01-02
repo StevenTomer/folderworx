@@ -41,7 +41,12 @@ class ScreenTest {
         for (i in 1..30) File(h, "Documents/file %02d.txt".format(i)).writeText("$i")
     } }
     private var dark = false
-    private val graph by lazy { DesktopGraph(DesktopPlatform { dark }, home.path, File(tmp.root, "c"), File(tmp.root, "d"), File(tmp.root, "k"), LinuxPc(File(tmp.root, "Trash")) { listOf(Mount("/dev/x", "/", "ext4", true)) }, connects = false) }
+    private val graph by lazy { DesktopGraph(DesktopPlatform { dark }, home.path, File(tmp.root, "c"), File(tmp.root, "d"), File(tmp.root, "k"), pc, connects = false) }
+    /** With a trash of its own: nothing here may come near that of whoever runs this. */
+    private val pc by lazy {
+        if (!Location.isWindows) LinuxPc(File(tmp.root, "Trash")) { listOf(Mount("/dev/x", "/", "ext4", true)) }
+        else object : Pc by Pc.here { override fun trash(files: org.folderworx.vfs.LocalFileSystem) = org.folderworx.ops.FolderTrash(files) { listOf(Location.local(tmp.root.path).path) } }
+    }
     private lateinit var model: BrowserModel
     private lateinit var scene: ImageComposeScene
     private lateinit var shell: DesktopShell
@@ -98,7 +103,7 @@ class ScreenTest {
     }
     private fun shot(name: String) { settle(); ui { scene.render(clock).encodeToData(EncodedImageFormat.PNG)!!.bytes }.let { File("build/shots").apply { mkdirs() }.resolve("$name.png").writeBytes(it) } }
     private val chosen get() = ui { model.pane.selection.map { it.name }.sorted() }
-    private val folder get() = ui { model.pane.folder?.path?.removePrefix(home.path) }
+    private val folder get() = ui { model.pane.folder?.path?.removePrefix(Location.local(home.path).path) }
 
     @Test fun mouse() {
         start()
@@ -139,7 +144,7 @@ class ScreenTest {
         shot("delete")
         click("Move to trash")
         until("it is gone") { !File(home, "notes.txt").exists() && text("notes.txt") == null }
-        assertEquals("hello", File(tmp.root, "Trash/files/notes.txt").readText())
+        assertEquals("hello", tmp.root.walk().single { it.name == "notes.txt" }.readText())
         ui { model.pane.go(Place.Bin) }
         until("the trash list") { text("notes.txt") != null }
         shot("trash")
@@ -222,7 +227,7 @@ class ScreenTest {
         fun side(s: String) = ui { nodes().first { words(it) == s }.boundsInRoot.center }
         menu(side("Recent files"), "Open in a new tab")
         menu(side("Pictures"), "Open side by side", "Copy address", "Remove from favorites", "Properties")
-        menu(side("Whole disk"), "Storage used", "Add to favorites")
+        menu(side(if (Location.isWindows) ui { nodes().mapNotNull(::words).first { it.endsWith("(C:)") } } else "Whole disk"), "Storage used", "Add to favorites")
         menu(side("Trash"), "Empty trash…")
         menu(middle("Size"), "Sort by size", "Reverse the order")
         click("Empty", 2); until("nothing") { text("This folder is empty.") != null }

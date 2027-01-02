@@ -8,6 +8,7 @@ import org.folderworx.vfs.FileHandle
 import org.folderworx.vfs.FileSystem
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.file
+import org.folderworx.vfs.leadsTo
 import org.folderworx.vfs.localFile
 import org.folderworx.vfs.NotFoundException
 import java.io.ByteArrayInputStream
@@ -61,8 +62,9 @@ class Host(private val local: FileSystem, private val allowed: (String) -> Boole
         val rest = p.drop(1 + name.length)
         val l = Location.local(v.path.trimEnd('/') + rest.ifEmpty { if (v.path == "/") "/" else "" })
         // A link must not lead out of the volume.
-        val inside = localFile(v.path).canonicalPath
-        val c = l.file.canonicalPath
+        val inside: String
+        val c: String
+        try { inside = localFile(v.path).leadsTo(); c = l.file.leadsTo() } catch (_: IOException) { throw AccessException("This folder is not shared.") } catch (_: java.nio.file.InvalidPathException) { throw NotFoundException(l) }
         if (!c.equals(inside, Location.isWindows) && !c.startsWith(inside.trimEnd(File.separatorChar) + File.separator, Location.isWindows) || !allowed(c)) throw AccessException("This folder is not shared.")
         return l
     }

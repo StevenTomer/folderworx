@@ -79,7 +79,7 @@ class DesktopGraph(override val platform: Platform = DesktopPlatform(), home: St
     class SaveQuestion(val clash: Clash) { val answer = java.util.concurrent.CompletableFuture<Settle>() }
     val saveQuestion = kotlinx.coroutines.flow.MutableStateFlow<SaveQuestion?>(null)
     /** Not in the cache, as it may hold changes that are nowhere else. */
-    val borrowed = Borrowed(File(data, "open").makePrivateFolder(), vfs, jobs, { Folders.own.firstOrNull()?.file ?: File(home) }, { name, why -> pc.tell("“$name” is not saved on the server yet", "$why Your changes are safe on this computer. Open FolderWorX to try again.") }) { clash ->
+    val borrowed = Borrowed(File(data, "open").makePrivateFolder(), vfs, jobs, { Folders.own.firstOrNull()?.file ?: File(home) }, local::fitting, { name, why -> pc.tell("“$name” is not saved on the server yet", "$why Your changes are safe on this computer. Open FolderWorX to try again.") }) { clash ->
         // One after the other.
         synchronized(saveQuestion) {
             val q = SaveQuestion(clash)

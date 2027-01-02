@@ -32,7 +32,7 @@ class LinuxArchiveTest {
     private fun sample(name: String): Location {
         val f = File(dir, name)
         // The build tools unpack anything called .gz.
-        File("../app/src/androidTest/assets", if (name.endsWith(".gz")) name + "_" else name).inputStream().use { i -> f.outputStream().use { i.copyTo(it) } }
+        File(System.getProperty("folderworx.samples") ?: "../app/src/androidTest/assets", if (name.endsWith(".gz")) name + "_" else name).inputStream().use { i -> f.outputStream().use { i.copyTo(it) } }
         return Location.local(f.path)
     }
 
@@ -120,6 +120,7 @@ class LinuxArchiveTest {
     private fun run(vararg c: String) = assertEquals(0, ProcessBuilder(*c).directory(dir).redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor())
 
     @Test fun linksAndPrograms() {
+        org.junit.Assume.assumeFalse(Location.isWindows) // It has no marks for programs, and links only for administrators.
         File(dir, "t/bin").mkdirs()
         File(dir, "t/bin/tool").apply { writeText("#!/bin/sh\necho hi\n"); setExecutable(true) }
         File(dir, "t/plain.txt").writeText("text")
@@ -156,5 +157,24 @@ class LinuxArchiveTest {
         checkTree(o.created.single())
         // Never over an existing file.
         assertEquals("made (2).zip", packing.zip(listOf(first), Location.local("$dir/made.zip"), none).created.single().name)
+    }
+
+    /** From before everyone used UTF-8. A wrong letter is fine, a missing file is not. */
+    @Test fun oldNames() {
+        val name = byteArrayOf('M'.code.toByte(), 0x81.toByte()) + "ll.txt".toByteArray() // "Müll.txt", as DOS wrote it
+        val tar = ByteArray(2048)
+        name.copyInto(tar); "0000644".toByteArray().copyInto(tar, 100); "00000000002".toByteArray().copyInto(tar, 124); "00000000000".toByteArray().copyInto(tar, 136)
+        tar[156] = '0'.code.toByte(); "        ".toByteArray().copyInto(tar, 148)
+        "%06o".format(tar.take(512).sumOf { it.toInt() and 255 }).toByteArray().copyInto(tar, 148); tar[154] = 0
+        "hi".toByteArray().copyInto(tar, 512)
+        File(dir, "old.tar").writeBytes(tar)
+        java.util.zip.ZipOutputStream(File(dir, "old.zip").outputStream(), java.nio.charset.Charset.forName("IBM437")).use { it.putNextEntry(java.util.zip.ZipEntry("Müll.txt")); it.write("hi".toByteArray()); it.closeEntry() }
+        for (n in listOf("old.tar", "old.zip")) {
+            val o = packing.extractAll(Location.local("$dir/$n"), Location.local(dir.path), none).also(::ok)
+            val f = File(o.created.single().path).let { c -> if (c.isDirectory) c.listFiles()!!.single() else c }
+            println("$n: ${f.name}")
+            assertTrue(f.name, f.name.startsWith("M") && f.name.endsWith("ll.txt"))
+            assertEquals("hi", f.readText())
+        }
     }
 }

@@ -95,5 +95,21 @@ fun localFile(path: String): File = when {
 /** How people on this system write the path of a local place. */
 fun shownPath(path: String, windows: Boolean = Location.isWindows): String = if (!windows || !Location.startsWithDrive(path)) path else path.trimStart('/').replace('/', '\\').let { if (it.length == 2) "$it\\" else it }
 
+/**
+ * Where a path really leads, with every link in it followed. What does not exist yet is taken as it is written.
+ * File.canonicalPath is no use for this: on Windows it leaves links as they are.
+ */
+fun File.leadsTo(): String {
+    if (!Location.isWindows) return canonicalPath
+    var there = toPath().toAbsolutePath().normalize()
+    val rest = ArrayList<String>()
+    // Only what is certainly not there is skipped. Anything else that can't be followed is an error.
+    while (java.nio.file.Files.notExists(there, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        rest += there.fileName?.toString() ?: break
+        there = there.parent
+    }
+    return rest.asReversed().fold(there.toRealPath()) { p, n -> p.resolve(n) }.toString()
+}
+
 /** Puts a finished file in the place of an older one. Plain renaming refuses that on Windows. */
 fun File.moveOver(to: File) { java.nio.file.Files.move(toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }

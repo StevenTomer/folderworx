@@ -19,7 +19,7 @@ sealed interface Typed {
             return when {
                 text.isEmpty() -> null
                 windows && Location.startsWithDrive(text) -> Folder(Location(Location.LOCAL, "", Location.normalize(text.replace('\\', '/'))))
-                windows && (here ?: home).isLocal && '\\' in text && !text.startsWith("\\\\") -> parse(text.replace('\\', '/'), here, home, servers, windows)
+                windows && scheme.isEmpty() && (here ?: home).isLocal && '\\' in text && !text.startsWith("\\\\") -> parse(text.replace('\\', '/'), here, home, servers, windows)
                 text == "~" || text.startsWith("~/") -> Folder(Location.local(home.path + text.drop(1)))
                 text.startsWith("/") -> Folder(Location.local(text))
                 // As other programs write it, with %20 for a space.
