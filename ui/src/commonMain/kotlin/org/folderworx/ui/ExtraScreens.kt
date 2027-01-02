@@ -109,7 +109,12 @@ fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> 
         if (u.unreadable > 0) Text("${if (u.unreadable == 1) "One folder" else "${u.unreadable} folders"} can’t be read. ${model.graph.platform.unreadable}", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
 
         @Composable
-        fun bar(e: Entry, bytes: Long, most: Long, note: String, click: () -> Unit) = Row(
+        fun bar(e: Entry, bytes: Long, most: Long, note: String, click: () -> Unit) = MenuArea(model, {
+            if (e.isDir) { entry("Look inside", action = click); entry("Open this folder") { close(); model.pane.go(Place.Folder(e.location)) } } else entry("Open") { close(); model.showInFolder(e); model.open(shell, e) }
+            entry("Show in folder") { close(); model.showInFolder(e) }
+            line()
+            copyAddress(e.location)
+        }) { Row(
             Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             FileIcon(e, 32.dp)
@@ -124,7 +129,7 @@ fun UsageScreen(model: BrowserModel, shell: Shell, root: Location, close: () -> 
                 }
                 if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
+        } }
         fun show(e: Entry) { close(); model.showInFolder(e) }
         if (files) {
             val largest = remember(u) { u.largest() }
@@ -210,7 +215,13 @@ fun CompareScreen(model: BrowserModel, prefs: Prefs, job: CompareJob, close: () 
         val actions = remember(plan) { plan.steps.associate { it.path to it.action } }
         LazyColumn(Modifier.weight(1f)) {
             items(shown, key = { it.path }) { p ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                MenuArea(model, {
+                    fun show(text: String, e: Entry?, second: Boolean) = entry(text, e != null) { close(); model.secondActive = second && model.second != null; model.showInFolder(e!!) }
+                    show("Show in the first folder", p.left, false)
+                    show("Show in the second folder", p.right, true)
+                    line()
+                    copyAddress((p.left ?: p.right!!).location)
+                }) { Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     FileIcon(p.left ?: p.right!!, 28.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -219,7 +230,7 @@ fun CompareScreen(model: BrowserModel, prefs: Prefs, job: CompareJob, close: () 
                     }
                     val a = actions[p.path]
                     Text(a?.label ?: "Leave", style = MaterialTheme.typography.labelLarge, color = when (a) { Action.REMOVE -> MaterialTheme.colorScheme.error; null -> MaterialTheme.colorScheme.onSurfaceVariant; else -> MaterialTheme.colorScheme.primary })
-                }
+                } }
             }
         }
         if (shown.isNotEmpty()) {

@@ -53,7 +53,7 @@ import org.folderworx.vfs.Location
 import java.util.UUID
 
 @Composable
-fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
+fun ServerDialog(model: BrowserModel, existing: Server?, typed: String, close: () -> Unit) {
     val platform = model.graph.platform
     var server by remember { mutableStateOf(existing ?: Server(UUID.randomUUID().toString(), Location.SMB, "", "")) }
     var port by remember { mutableStateOf(server.port.toString()) }
@@ -116,6 +116,8 @@ fun ServerDialog(model: BrowserModel, existing: Server?, close: () -> Unit) {
         a.encrypted?.let { if (it != server.encrypted) encrypt(it) }
         a.port?.let { port = it.toString() }
     }
+
+    LaunchedEffect(Unit) { if (typed.isNotEmpty()) address(typed) }
 
     fun save() {
         val address = Address.parse(server.host)

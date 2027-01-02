@@ -154,6 +154,78 @@ class ScreenTest {
         key(Key.Escape)
     }
 
+    @Test fun address() {
+        start()
+        fun type(s: String) = ui { model.pane.address = androidx.compose.ui.text.input.TextFieldValue(s) }.also { settle() }
+        click(Offset(900f, 80f)); until("the field") { model.inAddress }
+        assertEquals(home.path, ui { model.pane.address?.text }); shot("address")
+        // Letters go into it, not into the search, and replace what is selected.
+        key(Key.X, 'x'); assertEquals("x", ui { model.pane.address?.text }); assertEquals("", ui { model.pane.query })
+        key(Key.Escape); assertEquals(null, ui { model.pane.address }); assertEquals("", folder)
+        key(Key.L, ctrl = true); until("the field again") { model.inAddress }
+        type("~/Documents/"); key(Key.Enter); until("Documents") { text("file 01.txt") != null }
+        assertEquals("/Documents", folder); assertFalse(ui { model.typing })
+        click("Type an address"); type("nowhere"); key(Key.Enter); settle()
+        assertEquals("a mistake can be corrected", "nowhere", ui { model.pane.address?.text })
+        type("Taxes"); key(Key.Enter); until("Taxes") { model.pane.folder?.name == "Taxes" }
+        click("Type an address"); type(home.path + "/lease.pdf"); click("Go"); until("the file") { chosenNow() == listOf("lease.pdf") }
+        key(Key.L, ctrl = true); type("sftp://me:secret@nas.example/srv"); key(Key.Enter); until("a new server") { text("Add a server") != null && text("sftp://me@nas.example/srv") != null }
+        shot("address-new")
+    }
+    /** A real server, typed by its address: first the questions, then the place itself, and then another one there. */
+    @Test fun serverAddress() {
+        org.junit.Assume.assumeTrue(System.getenv("FWX_TEST_SERVERS") != null)
+        start()
+        fun go(s: String) { key(Key.L, ctrl = true); until("the field") { model.inAddress }; ui { model.pane.address = androidx.compose.ui.text.input.TextFieldValue(s) }; settle(); key(Key.Enter) }
+        ui { graph.servers.save(org.folderworx.net.Server("s1", "sftp", "", "127.0.0.1", 2222, "tester"), org.folderworx.net.Secrets("secret")) }
+        go("sftp://127.0.0.1/etc/ssh")
+        until("who the server is") { model.dialog is org.folderworx.ui.Dialog.Connection }
+        click("Trust and connect"); until("the folder there") { text("sshd_config") != null }
+        key(Key.L, ctrl = true); until("the field") { model.inAddress }
+        assertEquals("sftp://tester@127.0.0.1:2222/etc/ssh", ui { model.pane.address?.text }); shot("address-server"); key(Key.Escape)
+        go("sftp://tester@127.0.0.1:2222/usr/share"); until("the next") { model.pane.folder?.path == "/usr/share" }
+        go("lib/../../lib"); until("from there") { model.pane.folder?.path == "/usr/lib" }
+        assertEquals("s1", ui { model.pane.folder?.authority })
+    }
+
+    @Test fun textFieldMenu() {
+        dark = true; start()
+        key(Key.L, ctrl = true); until("the field") { model.inAddress }
+        click(Offset(500f, 80f), button = PointerButton.Secondary); shot("menu-text")
+        assertTrue("${ui { nodes().mapNotNull(::words) }.takeLast(12)}", ui { text("Copy") != null && text("Paste") != null })
+    }
+
+    /** Everything that can be clicked has a menu, and no other reaction to the right button. */
+    @Test fun rightClicks() {
+        File(home, "Empty").mkdirs()
+        start()
+        fun menu(at: Offset, vararg expected: String) {
+            val before = ui { model.pane.place }
+            click(at, button = PointerButton.Secondary)
+            for (e in expected) assertTrue("“$e” at $at, shown: ${ui { nodes().mapNotNull(::words) }.takeLast(14)}", ui { text(e) != null })
+            assertEquals("only the menu", before, ui { model.pane.place }); assertEquals(null, ui { model.pane.address })
+            assertTrue(ui { model.closeMenu != null })
+            key(Key.Escape); until("closed") { model.closeMenu == null }
+        }
+        fun side(s: String) = ui { nodes().first { words(it) == s }.boundsInRoot.center }
+        menu(side("Recent files"), "Open in a new tab")
+        menu(side("Pictures"), "Open side by side", "Copy address", "Remove from favorites", "Properties")
+        menu(side("Whole disk"), "Storage used", "Add to favorites")
+        menu(side("Trash"), "Empty trash…")
+        menu(middle("Size"), "Sort by size", "Reverse the order")
+        click("Empty", 2); until("nothing") { text("This folder is empty.") != null }
+        menu(Offset(900f, 600f), "New folder or file…", "Paste", "Copy address")
+        menu(middle("This folder is empty."), "New folder or file…")
+        menu(middle("Empty"), "Type an address…", "Copy address")
+        click(side("Trash"), button = PointerButton.Secondary); click("Open in a new tab"); until("the trash") { model.tabs.size == 2 && model.pane.place == Place.Bin }
+        menu(Offset(900f, 500f), "Empty trash…")
+        click(ui { nodes().last { words(it) == "Empty" }.boundsInRoot.center }, button = PointerButton.Secondary); shot("menu-tab"); click("Close the others"); until("one tab") { model.tabs.size == 1 }
+        assertEquals("/Empty", folder)
+        click(side("Pictures"), button = PointerButton.Secondary); shot("menu-side"); click("Open side by side"); until("two") { model.second?.folder?.name == "Pictures" }
+        assertEquals("/Empty", folder)
+    }
+    private fun chosenNow() = model.pane.selection.map { it.name }
+
     @Test fun looks() {
         dark = true; start(900, 600, 2f); shot("dark-double")
         ui { scene.close() }

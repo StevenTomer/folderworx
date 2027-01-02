@@ -51,7 +51,9 @@ data class Address(val host: String, val port: Int?, val path: String, val schem
         )
 
         fun parse(text: String): Address {
-            var rest = text.trim().replace('\\', '/')
+            var rest = text.trim()
+            // Windows writes them the other way around. Elsewhere they can be part of a name.
+            if ("://" !in rest || rest.startsWith("smb:", true)) rest = rest.replace('\\', '/')
             val kind = kinds[rest.substringBefore("://", "").lowercase()]
             if ("://" in rest) rest = rest.substringAfter("://")
             rest = rest.trimStart('/')

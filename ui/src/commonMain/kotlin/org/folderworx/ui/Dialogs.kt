@@ -105,7 +105,8 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, shell: Shell) {
         is Dialog.ForgetDevice -> Ask(
             "Forget “${model.graph.links.nameOf(d.id)}”?", "It can no longer open the files on this device. To connect again, both devices have to confirm a new code.", "Forget", close,
         ) { model.forgetDevice(d.id) }
-        is Dialog.EditServer -> if (d.server?.scheme == Location.GDRIVE) GoogleDialog(model, d.server, null, close) else ServerDialog(model, d.server, close)
+        is Dialog.RemoveServer -> Ask("Remove “${d.server.name}”?", "It is taken out of this list, together with its saved password. Nothing is deleted on the server.", "Remove", close) { model.removeServer(d.server) }
+        is Dialog.EditServer -> if (d.server?.scheme == Location.GDRIVE) GoogleDialog(model, d.server, null, close) else ServerDialog(model, d.server, d.address, close)
         is Dialog.GoogleDrive -> GoogleDialog(model, d.server, d.note, close)
         is Dialog.Connection -> ConnectionDialog(model, d.question, d.retry, close)
         Dialog.EmptyTrash -> {
@@ -223,7 +224,7 @@ private fun GoToDialog(model: BrowserModel, text: String, close: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = close, title = { Text("Path") },
+        onDismissRequest = close, title = { Text("Go to address") },
         text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().typeHere(), singleLine = LocalPlatform.current.hasMouse, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { close(); model.goTo(value.text) })) },
         confirmButton = { TextButton({ close(); model.goTo(value.text) }) { Text("Go") } },
         dismissButton = {

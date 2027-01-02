@@ -12,16 +12,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import kotlinx.coroutines.launch
 import org.folderworx.archive.ArchiveFileSystem
 import org.folderworx.data.Prefs
+import org.folderworx.net.Typed
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
 
@@ -36,6 +40,9 @@ fun MenuIsOpen(model: BrowserModel, close: () -> Unit) = DisposableEffect(model)
 @Composable
 fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs, at: Offset?, close: () -> Unit) {
     var root by remember { mutableStateOf(Offset.Zero) }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    fun copy(l: Location) { scope.launch { clipboard.setClipEntry(model.graph.platform.clip(Typed.show(l, model.graph.servers.servers.value))) } }
     Box(Modifier.onGloballyPositioned { root = it.positionInRoot() }) {
         Box(Modifier.offset { if (at == null) IntOffset.Zero else (at - root).round() }) {
             DropdownMenu(at != null, close) {
@@ -46,7 +53,12 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
                 val folder = pane.folder
                 val writable = folder != null && model.graph.vfs[folder].writable
                 if (pane.place == Place.Bin) {
-                    entry("Select all") { pane.selectAll() }
+                    val chosen = pane.trashed.filter { it.entry.location in pane.selection }
+                    entry("Restore", chosen.isNotEmpty()) { model.graph.jobs.start(org.folderworx.ops.Work.Restore(chosen)); pane.selection = emptySet() }
+                    entry(if (chosen.isEmpty()) "Empty trash…" else "Delete for good…", pane.trashed.isNotEmpty()) { model.dialog = Dialog.EmptyTrash }
+                    HorizontalDivider()
+                    entry("Select all", pane.trashed.isNotEmpty()) { pane.selection = pane.trashed.mapTo(HashSet()) { it.entry.location } }
+                    entry("Refresh") { pane.pull() }
                 } else if (s.isEmpty()) {
                     entry("New folder or file…", writable) { model.dialog = Dialog.NewItem(folder!!) }
                     entry("Paste", writable && model.clipboard != null) { model.paste() }
@@ -56,6 +68,7 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
                     entry("Refresh") { pane.pull() }
                     if (folder != null) {
                         entry(if (folder in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(folder) }
+                        entry("Copy address") { copy(folder) }
                         entry("Folder properties") { pane.properties(model, folder) }
                     }
                 } else {
@@ -63,7 +76,8 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
                     val files = s.none { it.isDir }
                     val change = s.all { model.graph.vfs[it.location].writable }
                     if (one != null) entry("Open") { model.open(shell, one) }
-                    if (one != null && one.isDir) entry("Open in a new tab") { model.addTab(); model.pane.go(Place.Folder(one.location)) }
+                    if (one != null && one.isDir) entry("Open in a new tab") { model.openTab(Place.Folder(one.location)) }
+                    if (one != null && one.isDir) entry("Open side by side") { model.openBeside(Place.Folder(one.location)) }
                     if (one != null && files) entry("Open with…") { model.chooseApp(one) }
                     if (one != null && (pane.showsHits || pane.place == Place.Home)) entry("Show in folder") { model.showInFolder(one) }
                     if (one != null && files && FileKind.isBrowsableArchive(one.location.name)) entry("Extract") { model.extractHere(one.location) }
@@ -79,6 +93,7 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
                     if (folder?.scheme == Location.ARCHIVE) entry("Extract everything") { model.extractHere(ArchiveFileSystem.container(folder)) }
                     HorizontalDivider()
                     if (one != null) entry(if (one.location in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(one.location) }
+                    if (one != null) entry("Copy address") { copy(one.location) }
                     entry("Properties") { model.dialog = Dialog.Properties(s) }
                 }
             }

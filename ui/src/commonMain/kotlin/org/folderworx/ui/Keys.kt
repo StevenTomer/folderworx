@@ -15,6 +15,8 @@ import org.folderworx.vfs.Location
 fun BrowserModel.pressed(k: KeyEvent, shell: Shell): Boolean {
     if (k.type != KeyEventType.KeyDown || tabs.isEmpty() || covered) return false
     val p = pane
+    // All other keys belong to the address while it is typed.
+    if (inAddress && !(k.isCtrlPressed && k.key == Key.L)) return (k.key == Key.Escape).also { if (it) panes().forEach { a -> a.address = null } }
     if (k.isCtrlPressed && !k.isAltPressed) {
         // In a text field these belong to the text.
         if (typing && k.key in setOf(Key.C, Key.X, Key.V, Key.A)) return false
@@ -24,7 +26,7 @@ fun BrowserModel.pressed(k: KeyEvent, shell: Shell): Boolean {
             Key.V -> paste()
             Key.A -> p.selectAll()
             Key.F -> searchAsked++
-            Key.L -> dialog = Dialog.GoTo(p.folder?.let { if (it.isLocal) it.path else it.toString() }.orEmpty())
+            Key.L -> askAddress()
             Key.T -> addTab()
             Key.W -> if (tabs.size > 1) closeTab(tab) else return false
             Key.Tab -> showTab((tab + if (k.isShiftPressed) tabs.size - 1 else 1) % tabs.size)

@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,7 +61,18 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.folderworx.data.Prefs
 import org.folderworx.data.Volume
+import org.folderworx.net.Typed
 import org.folderworx.vfs.Location
+
+/** Favorites can be files, too. */
+private fun MenuItems.favorite(f: Location, prefs: Prefs, open: () -> Unit) = if (!isFileName(f)) folder(f, prefs, open) else {
+    entry("Open", action = open)
+    f.parent?.let { entry("Show in folder") { model.goTo(Typed.show(f, model.graph.servers.servers.value)) } }
+    line()
+    copyAddress(f)
+    entry("Remove from favorites") { model.toggleFavorite(f) }
+    entry("Properties") { model.pane.properties(model, f) }
+}
 
 @Composable
 fun rememberVolumes(model: BrowserModel): List<Volume> {
@@ -85,7 +97,8 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
     fun go(p: Place) { model.pane.go(p); close() }
 
     @Composable
-    fun line(icon: ImageVector, text: String, place: Place?, note: String? = null, current: Boolean = false, action: () -> Unit = { go(place!!) }) {
+    fun line(icon: ImageVector, text: String, place: Place?, note: String? = null, current: Boolean = false, menu: (MenuItems.() -> Unit)? = null, action: () -> Unit = { go(place!!) }) {
+        if (menu != null) return MenuArea(model, menu) { line(icon, text, place, note, current, null, action) }
         val target = (place as? Place.Folder)?.location
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp))
@@ -107,24 +120,27 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
     fun head(text: String) = Text(text, Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
     Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-        line(Icons.Default.History, "Recent files", Place.Home)
+        line(Icons.Default.History, "Recent files", Place.Home, menu = { entry("Open") { go(Place.Home) }; elsewhere(Place.Home) })
         head("Favorites")
         if (prefs.favorites.isEmpty()) Text("${model.graph.platform.tap.replaceFirstChar { it.uppercase() }} the star next to a folder’s name to keep it here.", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        prefs.favorites.forEach { line(iconFor(it), nameOf(it, model), Place.Folder(it)) { close(); model.openFavorite(shell, it) } }
+        prefs.favorites.forEach { f ->
+            val open = { close(); model.openFavorite(shell, f) }
+            line(iconFor(f), nameOf(f, model), Place.Folder(f), menu = { favorite(f, prefs, open) }, action = open)
+        }
         head(model.graph.platform.deviceTitle)
         rememberVolumes(model).forEach { v ->
-            line(if (v.removable) Icons.Default.SdCard else model.graph.platform.deviceIcon, v.name, Place.Folder(v.location), "${formatSize(v.free)} free")
+            line(if (v.removable) Icons.Default.SdCard else model.graph.platform.deviceIcon, v.name, Place.Folder(v.location), "${formatSize(v.free)} free", menu = { folder(v.location, prefs); entry("Storage used") { close(); model.usageAt = v.location } })
         }
         model.graph.platform.drives().forEach { d ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { line(Icons.Default.Usb, nameOf(d, model), Place.Folder(d)) }
+                Box(Modifier.weight(1f)) { line(Icons.Default.Usb, nameOf(d, model), Place.Folder(d), menu = { folder(d, prefs); line(); entry("Forget this drive") { model.removeDrive(d) } }) }
                 IconButton({ model.removeDrive(d) }) { Icon(Icons.Default.Close, "Forget this drive", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
         val pick = model.graph.platform.drivePicker { l -> if (l == null) model.say("Only drives connected to this device can be added here.") else model.pane.go(Place.Folder(l)) }
         if (pick != null) line(Icons.Default.Usb, "Add a USB drive", null) { close(); pick() }
         line(Icons.Default.PieChart, "Storage used", null) { close(); model.usageAt = model.graph.volumes.volumeOf(model.pane.folder ?: model.graph.volumes.internal)?.location ?: model.graph.volumes.internal }
-        line(Icons.Default.Delete, "Trash", Place.Bin)
+        line(Icons.Default.Delete, "Trash", Place.Bin, menu = { entry("Open") { go(Place.Bin) }; elsewhere(Place.Bin); line(); entry("Empty trash…") { close(); model.askEmptyTrash() } })
         val links = model.graph.links
         if (links.canConnect) {
             head("My other devices")
@@ -134,7 +150,9 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
             known.forEach { k ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        line(Icons.Default.Devices, k.name, null, up[k.id]?.let { "Connected, ${it.label}" } ?: "Not connected", current = here is Place.Folder && here.location.authority == k.id) { close(); model.openDevice(k.id) }
+                        line(Icons.Default.Devices, k.name, null, up[k.id]?.let { "Connected, ${it.label}" } ?: "Not connected", current = here is Place.Folder && here.location.authority == k.id, menu = {
+                            entry("Open") { close(); model.openDevice(k.id) }; line(); entry("Forget…") { close(); model.dialog = Dialog.ForgetDevice(k.id) }
+                        }) { close(); model.openDevice(k.id) }
                     }
                     IconButton({ close(); model.dialog = Dialog.ForgetDevice(k.id) }) { Icon(Icons.Default.Close, "Forget ${k.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
@@ -152,7 +170,14 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
         servers.forEach { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    line(Icons.Default.Dns, s.name, null, s.kind, current = model.pane.folder?.authority == s.id) { close(); model.openServer(s) }
+                    line(Icons.Default.Dns, s.name, null, s.kind, current = model.pane.folder?.authority == s.id, menu = {
+                        entry("Open") { close(); model.openServer(s) }
+                        entry("Open in a new tab") { close(); model.addTab(); model.openServer(s) }
+                        line()
+                        copyAddress(s.at(s.start))
+                        entry("Edit…") { close(); model.dialog = Dialog.EditServer(s) }
+                        entry("Remove…") { close(); model.dialog = Dialog.RemoveServer(s) }
+                    }) { close(); model.openServer(s) }
                 }
                 IconButton({ close(); model.dialog = Dialog.EditServer(s) }) { Icon(Icons.Default.Edit, "Edit ${s.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
@@ -167,7 +192,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
 @Composable
 fun HomeHeader(model: BrowserModel, prefs: Prefs, shell: Shell, shortcuts: Boolean) {
     @Composable
-    fun card(icon: ImageVector, text: String, l: Location, volume: Volume? = null) = Surface(
+    fun card(icon: ImageVector, text: String, l: Location, volume: Volume? = null) = MenuArea(model, { favorite(l, prefs) { if (volume != null) model.pane.go(Place.Folder(l)) else model.openFavorite(shell, l) } }) { Surface(
         onClick = { if (volume != null) model.pane.go(Place.Folder(l)) else model.openFavorite(shell, l) }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -181,7 +206,7 @@ fun HomeHeader(model: BrowserModel, prefs: Prefs, shell: Shell, shortcuts: Boole
                 )
             }
         }
-    }
+    } }
     Column {
         if (shortcuts && prefs.favorites.isNotEmpty()) SectionTitle("Favorites")
         if (shortcuts) FlowRow(
@@ -195,7 +220,7 @@ fun HomeHeader(model: BrowserModel, prefs: Prefs, shell: Shell, shortcuts: Boole
 }
 
 @Composable
-fun BinList(pane: PaneModel, modifier: Modifier) {
+fun BinList(pane: PaneModel, modifier: Modifier, menu: (Offset) -> Unit) {
     val graph = LocalGraph.current
     if (pane.trashed.isEmpty() && !pane.loading) {
         Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -203,11 +228,12 @@ fun BinList(pane: PaneModel, modifier: Modifier) {
         }
         return
     }
-    LazyColumn(modifier) {
+    LazyColumn(modifier.onRightClick { pane.selection = emptySet(); menu(it) }) {
         items(pane.trashed, key = { it.id }) { t ->
             val on = t.entry.location in pane.selection
             Row(
                 Modifier.fillMaxWidth().background(if (on) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                    .onRightClick { if (t.entry.location !in pane.selection) pane.selection = setOf(t.entry.location); menu(it) }
                     .clickable { pane.toggle(t.entry.location) }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

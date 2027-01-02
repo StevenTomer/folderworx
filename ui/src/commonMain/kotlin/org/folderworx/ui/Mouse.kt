@@ -66,7 +66,7 @@ fun Modifier.grip(hold: Hold) = pointerInput(hold) {
 }
 
 /** Any button. What Compose has for this only sees the left one. */
-private suspend fun AwaitPointerEventScope.awaitPress(pass: PointerEventPass = PointerEventPass.Main): PointerInputChange {
+internal suspend fun AwaitPointerEventScope.awaitPress(pass: PointerEventPass = PointerEventPass.Main): PointerInputChange {
     while (true) {
         val e = awaitPointerEvent(pass)
         if (e.type == PointerEventType.Press) e.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.let { return it }

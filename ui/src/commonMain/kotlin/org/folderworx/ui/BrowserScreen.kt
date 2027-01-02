@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -307,7 +308,7 @@ private fun TopRow(model: BrowserModel, pane: PaneModel, openMenu: (() -> Unit)?
             Box(Modifier.weight(1f)) {
                 if (pane.query.isEmpty()) Text("Search files", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 BasicTextField(
-                    pane.query, pane::type, Modifier.fillMaxWidth().focusRequester(field).onFocusChanged { model.typing = it.isFocused }.semantics { contentDescription = "Search files" }, singleLine = true,
+                    pane.query, pane::type, Modifier.fillMaxWidth().focusRequester(field).onFocusChanged { model.inSearch = it.isFocused }.semantics { contentDescription = "Search files" }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
@@ -328,14 +329,20 @@ private fun TopRow(model: BrowserModel, pane: PaneModel, openMenu: (() -> Unit)?
 private fun Tabs(model: BrowserModel) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
     model.tabs.forEachIndexed { i, t ->
         val on = i == model.tab
-        Row(
+        MenuArea(model, {
+            entry("Close tab", model.tabs.size > 1) { model.closeTab(i) }
+            entry("Close the others", model.tabs.size > 1) { model.closeOtherTabs(i) }
+            line()
+            entry("New tab") { model.addTab() }
+            (t.place as? Place.Folder)?.let { copyAddress(it.location) }
+        }) { Row(
             Modifier.height(40.dp).background(if (on) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp))
                 .clickable { model.showTab(i) }.padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(titleOf(t.place, model), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             IconButton({ model.closeTab(i) }, Modifier.size(40.dp)) { Icon(Icons.Default.Close, "Close tab", Modifier.size(16.dp)) }
-        }
+        } }
     }
 }
 
@@ -404,16 +411,16 @@ private fun PaneView(
                     }
                 }
                 Column {
-                    if (wide && !hits && folder != null && pane.view.layout == Layout.DETAILS) ColumnTitles(pane)
+                    if (wide && !hits && folder != null && pane.view.layout == Layout.DETAILS) ColumnTitles(model, pane)
                     if (pane.loading || pane.searching || mouse && pane.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) else Spacer(Modifier.height(2.dp))
                     if (pane.searching && pane.query.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Searching… ${pane.hits.size} found", Modifier.weight(1f).padding(start = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton({ pane.stopSearch() }) { Text("Stop") }
                     }
                     pane.searchNote?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall) }
-                    Pullable(pane, !mouse, Modifier.weight(1f)) {
+                    Pullable(pane, !mouse, Modifier.weight(1f).onRightClick { pane.selection = emptySet(); menu = it }) {
                         when {
-                            at == Place.Bin && !hits -> BinList(pane, Modifier.fillMaxSize())
+                            at == Place.Bin && !hits -> BinList(pane, Modifier.fillMaxSize()) { menu = it }
                             pane.error != null && !hits -> {
                                 val net = model.graph.platform.localNetwork { pane.refresh() }
                                 // Android gives no clear error for this; connections just never answer.
@@ -462,24 +469,29 @@ private fun Breadcrumbs(model: BrowserModel, prefs: Prefs, pane: PaneModel, drop
     val scroll = rememberScrollState()
     Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ pane.back() }, enabled = pane.canGoBack || pane.showsHits || pane.selection.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        if (pane.address != null) { AddressField(model, pane, Modifier.weight(1f)); return@Row }
+        val mouse = LocalPlatform.current.hasMouse
+        // The empty part of the line is for typing, as in other file managers.
+        Row(Modifier.weight(1f).then(if (mouse) Modifier.pointerInput(pane) { detectTapGestures { model.askAddress(pane) } } else Modifier).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
             val folder = pane.folder
             if (folder == null) Text(titleOf(pane.place, model), Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleSmall)
             else {
                 val steps = shownTrail(folder, model)
                 steps.forEachIndexed { i, l ->
                     if (i > 0) Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
+                    MenuArea(model, { folder(l, prefs) { pane.go(Place.Folder(l)) }; line(); entry("Type an address…") { model.askAddress(pane) } }) { Text(
                         nameOf(l, model), maxLines = 1,
                         style = if (i == steps.lastIndex) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
                         color = if (i == steps.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.dropTarget(l, drop)
-                            .combinedClickable(onLongClickLabel = "Copy or type a path", onLongClick = { model.dialog = Dialog.GoTo(if (l.isLocal) l.path else l.toString()) }) { pane.go(Place.Folder(l)) }
+                            .combinedClickable(onLongClickLabel = "Copy or type a path", onLongClick = { model.askAddress(pane, l) }) { pane.go(Place.Folder(l)) }
                             .heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 12.dp),
-                    )
+                    ) }
                 }
             }
         }
+        val roomy = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+        if (roomy) IconButton({ model.askAddress(pane) }) { Icon(Icons.Default.Edit, "Type an address", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         pane.folder?.let { f ->
             val on = f in prefs.favorites
             IconButton({ model.toggleFavorite(f) }) {
@@ -488,11 +500,40 @@ private fun Breadcrumbs(model: BrowserModel, prefs: Prefs, pane: PaneModel, drop
         }
         if (pane.canGoForward) IconButton({ pane.forward() }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward") }
         val n = pane.selection.size
-        if (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp) IconButton({ pane.pull() }) { Icon(Icons.Default.Refresh, "Refresh", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (roomy) IconButton({ pane.pull() }) { Icon(Icons.Default.Refresh, "Refresh", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         val note = if (n > 0) "$n selected" else if (pane.folder != null && !pane.showsHits && !pane.loading) items(pane.total) else ""
         if (note.isNotEmpty()) Text(note, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     LaunchedEffect(pane.place, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+}
+
+/** The path as text. Enter goes there, Escape leaves it as it was. */
+@Composable
+private fun AddressField(model: BrowserModel, pane: PaneModel, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    val place = remember { pane.place }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Having gone elsewhere some other way, it would be out of date.
+    LaunchedEffect(pane.place) { if (pane.place != place) pane.address = null }
+    DisposableEffect(Unit) { onDispose { model.inAddress = false; pane.address = null } }
+    val value = pane.address ?: return
+    Row(
+        modifier.padding(end = 12.dp).height(40.dp).border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)).padding(start = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (value.text.isEmpty()) Text("A folder, or an address such as sftp://server/folder", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            BasicTextField(
+                value, { pane.address = it }, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { model.inAddress = it.isFocused }.semantics { contentDescription = "Address" }, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                keyboardActions = KeyboardActions(onGo = { pane.address?.let { model.goTo(it.text, pane) } }),
+            )
+        }
+        IconButton({ pane.address = null }, Modifier.size(36.dp)) { Icon(Icons.Default.Close, "Cancel", Modifier.size(18.dp)) }
+        IconButton({ pane.address?.let { model.goTo(it.text, pane) } }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Go", Modifier.size(18.dp)) }
+    }
 }
 
 /** Pulling the list down refreshes it. Not with a mouse, whose wheel would pull at it by accident. */
@@ -513,7 +554,7 @@ private fun FilterChips(model: BrowserModel, pane: PaneModel) {
 }
 
 @Composable
-private fun ColumnTitles(pane: PaneModel) {
+private fun ColumnTitles(model: BrowserModel, pane: PaneModel) {
     val sort = pane.view.sort
     @Composable
     fun title(by: SortBy, modifier: Modifier) = Row(
@@ -524,14 +565,19 @@ private fun ColumnTitles(pane: PaneModel) {
         Text(by.label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         if (on) Icon(if (sort.ascending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, if (sort.ascending) "ascending" else "descending", Modifier.padding(start = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
     }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+    MenuArea(model, {
+        for (by in SortBy.entries) entry("Sort by ${by.label.lowercase()}", sort.by != by) { pane.changeView(pane.view.copy(sort = Sort(by, by == SortBy.NAME || by == SortBy.TYPE))) }
+        line()
+        entry("Reverse the order") { pane.changeView(pane.view.copy(sort = sort.copy(ascending = !sort.ascending))) }
+        entry("Sort and view…") { model.dialog = Dialog.ViewOptions }
+    }) { Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         title(SortBy.NAME, Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         title(SortBy.SIZE, Modifier.width(SizeWidth))
         title(SortBy.TYPE, Modifier.width(TypeWidth))
         title(SortBy.MODIFIED, Modifier.width(DateWidth))
         Spacer(Modifier.width(22.dp))
-    }
+    } }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
@@ -574,7 +620,7 @@ private fun NormalBar(model: BrowserModel, prefs: Prefs) = Row(Modifier.fillMaxW
         if (folder != null && folder.scheme == Location.ARCHIVE) entry("Extract everything") { model.extractHere(ArchiveFileSystem.container(folder)) }
         entry("Two folders side by side") { model.toggleTwoPanes() }
         entry("New tab") { model.addTab() }
-        entry("Go to path…") { model.dialog = Dialog.GoTo(folder?.let { if (it.isLocal) it.path else it.toString() }.orEmpty()) }
+        entry("Go to address…") { model.askAddress() }
         if (folder != null) {
             entry(if (folder in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(folder) }
             entry("Storage used here") { model.usageAt = folder }

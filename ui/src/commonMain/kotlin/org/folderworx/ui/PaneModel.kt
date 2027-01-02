@@ -160,6 +160,9 @@ class PaneModel(private val graph: AppGraph, private val scope: CoroutineScope, 
     /** Refreshing because somebody asked for it, which has to show even if nothing has changed. */
     var refreshing by mutableStateOf(false); private set
 
+    /** What is being typed in place of the path, if anything. */
+    var address by mutableStateOf<androidx.compose.ui.text.input.TextFieldValue?>(null)
+
     fun pull() {
         refreshing = true
         refresh()

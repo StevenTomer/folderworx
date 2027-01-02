@@ -49,6 +49,9 @@ fun App(graph: DesktopGraph, model: BrowserModel, shell: Shell, start: Location?
     val p = prefs ?: return
     remember { model.begin(Mode.Browse, start); true }
     CompositionLocalProvider(LocalUriHandler provides Web) { FolderWorXTheme(graph.platform, p) {
+        // The menu of text fields is the toolkit's own, and white if nobody says otherwise.
+        val look = androidx.compose.material3.MaterialTheme.colorScheme
+        CompositionLocalProvider(androidx.compose.foundation.LocalContextMenuRepresentation provides androidx.compose.foundation.DefaultContextMenuRepresentation(look.surfaceContainer, look.onSurface, look.surfaceContainerHighest)) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {
             // The extra buttons on the side of many mice.
             awaitPointerEventScope {
@@ -67,6 +70,7 @@ fun App(graph: DesktopGraph, model: BrowserModel, shell: Shell, start: Location?
             leaving?.let { LeaveDialog(graph, it) }
             val saving by graph.saveQuestion.collectAsState()
             saving?.let { SaveDialog(it) }
+        }
         }
     } }
 }

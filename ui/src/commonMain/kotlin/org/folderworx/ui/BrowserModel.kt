@@ -1,5 +1,9 @@
 package org.folderworx.ui
 
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import org.folderworx.vfs.NotFoundException
+import org.folderworx.net.Typed
 import androidx.lifecycle.ViewModel
 import org.folderworx.AppGraph
 import androidx.compose.runtime.getValue
@@ -8,6 +12,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -63,7 +68,9 @@ sealed interface Dialog {
     data object CompareOptions : Dialog
     data object ConnectDevice : Dialog
     data class ForgetDevice(val id: String) : Dialog
-    data class EditServer(val server: Server?) : Dialog
+    data class RemoveServer(val server: Server) : Dialog
+    /** Without a [server] it is a new one, perhaps with an [address] already typed elsewhere. */
+    data class EditServer(val server: Server?, val address: String = "") : Dialog
     data class GoogleDrive(val server: Server?, val note: String? = null) : Dialog
     data class Connection(val question: ConnectionQuestion, val retry: () -> Unit) : Dialog
 }
@@ -86,7 +93,9 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     var dialog by mutableStateOf<Dialog?>(null)
     var settings by mutableStateOf(false)
     /** The search field has the keyboard. */
-    var typing by mutableStateOf(false)
+    var inSearch by mutableStateOf(false)
+    var inAddress by mutableStateOf(false)
+    val typing get() = inSearch || inAddress
     /** Goes up when the keyboard asks for the search field. */
     var searchAsked by mutableIntStateOf(0)
     /** Puts the keyboard into the search field at once, so that the letter that started it goes there. */
@@ -142,7 +151,7 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     fun trail(): List<String> = tabs.getOrNull(tab)?.save().orEmpty()
 
     private fun skipped(n: Int) = if (n > 0) ", $n skipped" else ""
-    private fun panes() = tabs + listOfNotNull(second)
+    fun panes() = tabs + listOfNotNull(second)
 
     private fun newPane(at: Place) = PaneModel(graph, viewModelScope, at, { q ->
         val again = { panes().filter { it.error != null }.forEach { it.refresh() } }
@@ -161,6 +170,27 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
         tabs += newPane(pane.place)
         tab = tabs.lastIndex
         secondActive = false
+    }
+
+    fun openTab(p: Place) { addTab(); pane.go(p) }
+
+    /** In the other of the two folders. */
+    fun openBeside(p: Place.Folder) {
+        if (second == null) toggleTwoPanes()
+        (if (secondActive) tabs[tab] else second!!).go(p)
+    }
+
+    fun closeOtherTabs(i: Int) { val keep = tabs[i]; for (t in tabs.toList()) if (t !== keep) closeTab(tabs.indexOf(t)) }
+
+    /** Shows what is in the trash and asks. */
+    fun askEmptyTrash() {
+        val at = pane
+        at.go(Place.Bin)
+        at.selection = emptySet()
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { at.loading }.first { !it }
+            if (at.place == Place.Bin) if (at.trashed.isEmpty()) say("The trash is empty.") else dialog = Dialog.EmptyTrash
+        }
     }
 
     fun showTab(i: Int) { tab = i; secondActive = false }
@@ -291,7 +321,7 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
 
     fun rememberBuiltIn(e: Entry) { graph.scope.launch { graph.settings.setOpenWith(e.extension, BUILT_IN) } }
 
-    fun showInFolder(e: Entry) {
+    fun showInFolder(e: Entry, pane: PaneModel = this.pane) {
         val parent = e.location.parent ?: return
         pane.go(Place.Folder(parent))
         pane.selection = setOf(e.location)
@@ -549,19 +579,32 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     }
 
     /** Goes to a typed path or address. */
-    fun goTo(text: String) {
-        val l = Location.parse(text.trim())?.let(graph.volumes::real)
-        if (l == null) {
-            say("That is not a path this app understands.")
-            return
+    fun goTo(text: String, at: PaneModel = pane) {
+        val (l, server) = when (val t = Typed.parse(text, at.folder, graph.volumes.internal, graph.servers.servers.value)) {
+            null -> return say("That is not a path or address this app understands.")
+            is Typed.Unknown -> { at.address = null; dialog = Dialog.EditServer(null, t.address); return }
+            is Typed.Start -> { at.address = null; return openServer(t.server) }
+            is Typed.Folder -> graph.volumes.real(t.location).let { it to graph.servers.find(it.authority) }
         }
         viewModelScope.launch {
-            val e = withContext(Dispatchers.IO) { runCatching { graph.vfs.stat(l) }.getOrNull() }
-            when {
-                e == null -> say("Nothing was found at ${l.path}.")
-                e.isDir -> pane.go(Place.Folder(l))
-                else -> showInFolder(e)
+            try {
+                if (server != null) say("Connecting to ${server.name}…")
+                val e = withContext(Dispatchers.IO) { graph.vfs.stat(l) } ?: throw NotFoundException(l)
+                at.address = null
+                if (e.isDir) { if (at.place == Place.Folder(l)) at.refresh(); at.go(Place.Folder(l)) } else showInFolder(e, at)
+            } catch (q: ConnectionQuestion) {
+                dialog = Dialog.Connection(q) { goTo(text, at) }
+            } catch (_: NotFoundException) {
+                say("Nothing was found at ${l.path}.")
+            } catch (e: IOException) {
+                say(e.message ?: "${l.path} can’t be opened.")
             }
         }
+    }
+
+    /** Lets somebody type where to go. What is there now is selected, ready to be copied or replaced. */
+    fun askAddress(at: PaneModel = pane, from: Location? = at.folder) {
+        val text = from?.let { Typed.show(it, graph.servers.servers.value) }.orEmpty()
+        if (graph.platform.hasMouse) at.address = TextFieldValue(text, TextRange(0, text.length)) else dialog = Dialog.GoTo(text)
     }
 }
