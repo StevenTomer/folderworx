@@ -1,7 +1,7 @@
 # FolderWorX
 
-An open-source file manager for Android that works like the one on your computer: find a file, tap it, and it opens.
-Made for touch, on phones and tablets alike.
+An open-source file manager for Android and Linux: find a file, open it. On phones and tablets it is made for touch, on a PC
+for mouse and keyboard, and the two connect to each other.
 
 **[Download](https://tomerhome.org/utils/android/#folderworx)**
 
@@ -9,7 +9,8 @@ Made for touch, on phones and tablets alike.
   you type. Filter by kind, date and size. The start screen shows recent files, favorites and storage.
 - **Go to an address**: type or paste a path, or an address such as `sftp://server/folder`. On a PC, click the empty part of
   the path or press Ctrl+L.
-- **Terminal** (PC): open any folder in the terminal program of your choice, from its menu or with F4.
+- **Terminal** (PC): open any folder in the terminal program of your choice, from its menu or with F4. On SFTP servers, that
+  is an SSH session.
 - **Open**: one tap opens a file in its app, including straight from a server or an archive, without copying it first.
   "Open with" can be remembered for each file type.
 - **Servers**: Windows and Samba shares (SMB 2 and 3), SFTP with a password or a private key, FTP with or without
@@ -20,19 +21,20 @@ Made for touch, on phones and tablets alike.
 - **Manage**: copy, move, rename many files at once with a preview, trash with undo, tabs, sortable columns, compact list
   and thumbnails. Copies run in the background and can be paused. A file only gets its name once it is complete, and a
   move deletes the original only after the copy has arrived.
-- **Your other devices**: connect two phones or tablets that both run FolderWorX and see their folders next to each other.
-  They find each other over Bluetooth and copy over Wi-Fi, directly between the two if there is no router. If Wi-Fi goes
+- **Your other devices**: connect two devices that run FolderWorX, Android or Linux, and see their folders next to each other.
+  They find each other on your network or over Bluetooth, and copy over Wi-Fi, directly between the two if there is no
+  router (not between two PCs). If Wi-Fi goes
   away, the copy continues over Bluetooth. You confirm a code on both screens once; everything is encrypted.
 - **Archives**: look into and extract ZIP, 7z, TAR (gz, bz2, xz, zst) and RAR. Password-protected ZIP files work;
   encrypted 7z and RAR files don't. Creates ZIP files.
-- **Text**: a viewer and editor with find and replace that keeps the file's encoding and line endings.
+- **Text** (Android): a viewer and editor with find and replace that keeps the file's encoding and line endings.
 - **Two folders**, when you want them: side by side or one above the other, with compare and one-way sync.
 - **Storage used**: which folders and files take up the space.
 
 No ads, no accounts, no tracking. The app only connects to the servers and devices you add. Passwords are encrypted with a key that
-stays on the device.
+stays on the device; on Linux, the desktop's password store keeps it.
 
-Requires Android 11 or later. The app needs the "All files" permission, and Android 17 also asks before it may reach
+Requires Android 11 or later, or 64-bit Linux on Intel or AMD. On Android, the app needs the "All files" permission, and Android 17 also asks before it may reach
 devices on your network. Without root, Android does not let any app see other apps' `Android/data` and `Android/obb`
 folders.
 
