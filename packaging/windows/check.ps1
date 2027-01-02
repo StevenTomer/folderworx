@@ -25,7 +25,8 @@ Check 'installs' ((Setup) -eq 0)
 Check 'program' (Test-Path "$home2\FolderWorX.exe")
 Check 'start menu' (Test-Path $link)
 Check 'listed among the programs' ((Get-ItemProperty $key).DisplayVersion -eq ((Get-Content gradle.properties) -match '^folderworx.version=' -replace '.*=')[0])
-$r = Rules
+$r = @(Rules)
+"firewall rules: $($r.Count)"
 Check 'one firewall rule' ($r.Count -eq 1)
 Check 'for this program' (($r | Get-NetFirewallApplicationFilter).Program -eq "$home2\FolderWorX.exe")
 Check 'for the own network only' (($r | Get-NetFirewallAddressFilter).RemoteAddress -eq 'LocalSubnet')
@@ -36,13 +37,13 @@ Stop-Process $p -Force; $p.WaitForExit(); Start-Sleep 2
 Set-Content "$home2\app\left-over.jar" x
 Check 'installs over itself' ((Setup) -eq 0)
 Check 'without leaving old parts' (-not (Test-Path "$home2\app\left-over.jar"))
-Check 'still one firewall rule' ((Rules).Count -eq 1)
+Check 'still one firewall rule' (@(Rules).Count -eq 1)
 Set-Content "$home2\mine.txt" x
 Start-Process "$home2\uninstall.exe" '/S' -Wait
 for ($n = 0; $n -lt 60 -and (Test-Path "$home2\uninstall.exe"); $n++) { Start-Sleep 1 }
 Check 'removes the program' (-not (Test-Path "$home2\FolderWorX.exe") -and -not (Test-Path "$home2\app") -and -not (Test-Path "$home2\runtime"))
 Check 'but nothing else' (Test-Path "$home2\mine.txt")
-Check 'and its traces' (-not (Test-Path $link) -and -not (Test-Path $key) -and (Rules).Count -eq 0)
+Check 'and its traces' (-not (Test-Path $link) -and -not (Test-Path $key) -and @(Rules).Count -eq 0)
 Remove-Item -Recurse $home2
 
 Expand-Archive (Get-Item build\packages\*-x64.zip) build\portable
