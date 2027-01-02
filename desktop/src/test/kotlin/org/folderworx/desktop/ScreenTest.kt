@@ -35,7 +35,9 @@ import java.io.File
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class ScreenTest {
     @get:Rule val tmp = TemporaryFolder()
-    private val home by lazy { tmp.newFolder("home").also { h ->
+    /** In full: on Windows it may come with a short name like "RUNNER~1", which the app never shows. */
+    private val root by lazy { tmp.root.toPath().toRealPath().toFile() }
+    private val home by lazy { File(root, "home").also { h ->
         for (d in listOf("Documents/Taxes", "Pictures", "Music")) File(h, d).mkdirs()
         File(h, "notes.txt").writeText("hello"); File(h, "lease.pdf").writeText("x".repeat(5000)); File(h, "song.mp3").writeText("x"); File(h, ".hidden").writeText("x")
         for (i in 1..30) File(h, "Documents/file %02d.txt".format(i)).writeText("$i")
@@ -45,7 +47,7 @@ class ScreenTest {
     /** With a trash of its own: nothing here may come near that of whoever runs this. */
     private val pc by lazy {
         if (!Location.isWindows) LinuxPc(File(tmp.root, "Trash")) { listOf(Mount("/dev/x", "/", "ext4", true)) }
-        else object : Pc by Pc.here { override fun trash(files: org.folderworx.vfs.LocalFileSystem) = org.folderworx.ops.FolderTrash(files) { listOf(Location.local(tmp.root.path).path) } }
+        else object : Pc by Pc.here { override fun trash(files: org.folderworx.vfs.LocalFileSystem) = org.folderworx.ops.FolderTrash(files) { listOf(Location.local(root.path).path) } }
     }
     private lateinit var model: BrowserModel
     private lateinit var scene: ImageComposeScene
