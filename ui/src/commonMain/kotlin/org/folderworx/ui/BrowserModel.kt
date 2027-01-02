@@ -68,7 +68,7 @@ sealed interface Dialog {
     data object CompareOptions : Dialog
     data object ConnectDevice : Dialog
     data class ForgetDevice(val id: String) : Dialog
-    data class ChooseTerminal(val apps: List<AppChoice>, val folder: Location) : Dialog
+    class ChooseTerminal(val apps: List<AppChoice>, val chosen: (AppChoice) -> Unit) : Dialog
     data class RemoveServer(val server: Server) : Dialog
     /** Without a [server] it is a new one, perhaps with an [address] already typed elsewhere. */
     data class EditServer(val server: Server?, val address: String = "") : Dialog
@@ -316,28 +316,33 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
         return ok
     }
 
-    val hasTerminal get() = graph.platform.hasMouse
-    private fun terminals() = graph.opener.terminals().orEmpty()
+    private val hasTerminal get() = graph.platform.hasMouse
+    /** Commands only work on this computer, and on servers that allow SSH. */
+    fun hasTerminal(l: Location) = hasTerminal && (l.isLocal || l.scheme == Location.SFTP)
 
-    /** Opens a folder for typing commands. Asks which program to use the first time, or when that one is gone. */
+    /** Opens a folder for typing commands. */
     fun openTerminal(l: Location) {
+        if (l.isLocal) return inTerminal { graph.opener.openTerminal(it, l.path) }
+        graph.servers.find(l.authority)?.let { openSsh(it, l.path) }
+    }
+
+    fun openSsh(server: Server, path: String?) {
+        if (graph.opener.hasSsh) inTerminal { graph.opener.openSsh(it, server, path) } else say("The program “ssh” is not installed on this computer.")
+    }
+
+    /** Asks which program to use the first time, or when that one is gone. */
+    private fun inTerminal(start: (String) -> Boolean) {
+        fun begin(app: AppChoice) { if (!start(app.id)) say("${app.label} did not start.") }
         viewModelScope.launch {
-            val apps = withContext(Dispatchers.IO) { terminals() }
+            val apps = withContext(Dispatchers.IO) { graph.opener.terminals().orEmpty() }
             val app = apps.find { it.id == graph.prefs.value?.terminal } ?: apps.singleOrNull()
             when {
                 apps.isEmpty() -> say("No terminal program was found on this computer.")
-                app == null -> dialog = Dialog.ChooseTerminal(apps, l)
-                else -> startTerminal(app, l)
+                app != null -> begin(app)
+                else -> dialog = Dialog.ChooseTerminal(apps) { a -> graph.scope.launch { graph.settings.setTerminal(a.id) }; begin(a) }
             }
         }
     }
-
-    fun terminalChosen(app: AppChoice, folder: Location) {
-        graph.scope.launch { graph.settings.setTerminal(app.id) }
-        startTerminal(app, folder)
-    }
-
-    private fun startTerminal(app: AppChoice, l: Location) { if (!graph.opener.openTerminal(app.id, l.path)) say("${app.label} did not start.") }
 
     fun rememberApp(e: Entry, app: String) {
         if (e.extension.isNotEmpty()) graph.scope.launch { graph.settings.setOpenWith(e.extension, app) }

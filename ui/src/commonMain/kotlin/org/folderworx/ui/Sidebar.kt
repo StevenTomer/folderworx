@@ -173,6 +173,7 @@ fun Sidebar(model: BrowserModel, prefs: Prefs, shell: Shell, drop: (DragAndDropE
                     line(Icons.Default.Dns, s.name, null, s.kind, current = model.pane.folder?.authority == s.id, menu = {
                         entry("Open") { close(); model.openServer(s) }
                         entry("Open in a new tab") { close(); model.addTab(); model.openServer(s) }
+                        if (model.hasTerminal(s.at("/"))) entry(terminalLabel(s.at("/"))) { close(); model.openSsh(s, s.start.ifBlank { null }) }
                         line()
                         copyAddress(s.at(s.start))
                         entry("Edit…") { close(); model.dialog = Dialog.EditServer(s) }

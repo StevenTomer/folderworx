@@ -2,6 +2,7 @@ package org.folderworx.desktop
 
 import androidx.compose.ui.graphics.ImageBitmap
 import org.folderworx.integration.Mime
+import org.folderworx.net.Server
 import org.folderworx.ui.AppChoice
 import org.folderworx.ui.Opener
 import org.folderworx.vfs.Entry
@@ -176,6 +177,9 @@ class XdgApps : Opener {
 
     override fun openTerminal(app: String, path: String): Boolean = run(inFolder((app(app) ?: return false).exec, path), File(path))
 
+    override val hasSsh get() = DesktopApp.find("ssh") != null
+    override fun openSsh(app: String, server: Server, path: String?): Boolean = run(running((app(app) ?: return false).exec, ssh(server, path)))
+
     private fun terminal(): List<String>? = listOf(listOf("xdg-terminal-exec"), listOf("gnome-terminal", "--"), listOf("ptyxis", "--"), listOf("konsole", "-e"), listOf("xfce4-terminal", "-x"), listOf("x-terminal-emulator", "-e"), listOf("xterm", "-e"))
         .find { DesktopApp.find(it[0]) != null }
 
@@ -198,6 +202,31 @@ class XdgApps : Opener {
                 "wezterm" -> listOf(c[0], "start", "--cwd", path)
                 else -> c
             }
+        }
+
+        /** The command that starts another one in a new window. */
+        fun running(exec: List<String>, command: List<String>): List<String> {
+            val c = exec.filter { !Regex("%[a-zA-Z]").matches(it) }
+            return when (c[0].substringAfterLast('/')) {
+                "gnome-terminal", "kgx" -> c + "--" + command
+                "ptyxis" -> c.filter { it != "--new-window" } + listOf("--new-window", "--") + command
+                "terminator", "xfce4-terminal", "mate-terminal" -> c + "-x" + command
+                "foot", "kitty" -> c + command
+                "wezterm" -> listOf(c[0], "start", "--") + command
+                // These want it in one piece.
+                "tilix", "lxterminal", "qterminal" -> c + listOf("-e", command.joinToString(" ", transform = ::quote))
+                else -> c + "-e" + command
+            }
+        }
+
+        private fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+        /** Signs in and goes to the folder. Where that can't be entered, there is still a shell, in the person's own folder. */
+        fun ssh(s: Server, path: String?): List<String> {
+            val there = if (path == null) emptyList() else listOf("cd ${quote(path)}; exec \"\$SHELL\" -l")
+            // 255 is ssh's own way to say that it did not work. The window would close before anybody could read why.
+            return listOf("sh", "-c", "ssh \"$@\"; [ $? -ne 255 ] || { printf '\\nPress Enter to close this window. '; read -r x; }", "ssh", "-t", "-p", "${s.port}") +
+                (if (s.user.isEmpty()) emptyList() else listOf("-l", s.user)) + listOf("--", s.host) + there
         }
 
         /** What only this app needs to find its own parts must not reach other programs. */

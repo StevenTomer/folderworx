@@ -32,6 +32,8 @@ import org.folderworx.data.Prefs
 import org.folderworx.net.Typed
 import org.folderworx.vfs.Location
 
+fun terminalLabel(l: Location) = if (l.isLocal) "Open in terminal" else "Open in terminal (SSH)"
+
 /** Collects what a menu offers. */
 class MenuItems(val model: BrowserModel, val copy: (String) -> Unit) {
     class Item(val text: String, val enabled: Boolean, val action: () -> Unit)
@@ -45,8 +47,7 @@ class MenuItems(val model: BrowserModel, val copy: (String) -> Unit) {
         entry("Open in a new tab") { model.openTab(p) }
         if (p is Place.Folder) entry("Open side by side") { model.openBeside(p) }
     }
-    /** Commands only work on folders of this computer. */
-    fun terminal(l: Location) { if (l.isLocal && model.hasTerminal) entry("Open in terminal") { model.openTerminal(l) } }
+    fun terminal(l: Location) { if (model.hasTerminal(l)) entry(terminalLabel(l)) { model.openTerminal(l) } }
     /** What can be done with any folder, wherever it is shown. */
     fun folder(l: Location, prefs: Prefs, open: () -> Unit = { model.pane.go(Place.Folder(l)) }) {
         entry("Open", action = open)

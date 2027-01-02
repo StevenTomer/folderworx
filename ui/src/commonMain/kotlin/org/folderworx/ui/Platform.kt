@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import kotlinx.coroutines.flow.Flow
 import org.folderworx.net.Found
+import org.folderworx.net.Server
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.Location
 
@@ -123,6 +124,9 @@ interface Opener {
     fun terminals(): List<AppChoice>? = null
     /** Starts one of them in a folder. False when it is gone or does not start. */
     fun openTerminal(app: String, path: String) = false
+    /** The same on an SFTP server, through SSH, which asks for the password itself. Without a [path] it begins where the server wants. */
+    fun openSsh(app: String, server: Server, path: String?) = false
+    val hasSsh: Boolean get() = false
 }
 
 /** Small pictures of files. */

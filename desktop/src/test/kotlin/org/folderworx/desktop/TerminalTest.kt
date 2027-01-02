@@ -20,6 +20,26 @@ class TerminalTest {
         assertEquals(listOf("xterm"), XdgApps.inFolder(listOf("xterm", "%U"), p))
     }
 
+    /** With a pretend ssh that runs what it is given the way a server would. */
+    @Test fun sshGoesToTheFolder() {
+        val s = org.folderworx.net.Server("1", "sftp", "", "-oProxyCommand=touch x", 2222, user = "me")
+        val dir = tmp.newFolder("it's \"a\" \$(touch y) folder")
+        val bin = tmp.newFolder("bin")
+        File(bin, "ssh").apply { writeText("#!/bin/sh\nprintf '%s\\n' \"\$@\" > args\nfor a; do :; done\nSHELL=/bin/pwd; export SHELL\nexec sh -c \"\${a% -l}\" > out\n"); setExecutable(true) }
+        val command = XdgApps.ssh(s, dir.path)
+        ProcessBuilder(command).directory(tmp.root).apply { environment().let { it["PATH"] = "${bin.path}:${it["PATH"]}" } }.start().waitFor()
+        assertEquals(dir.path, File(tmp.root, "out").readText().trim())
+        assertEquals(listOf("-t", "-p", "2222", "-l", "me", "--", "-oProxyCommand=touch x"), File(tmp.root, "args").readLines().take(7))
+        assertFalse(File(tmp.root, "y").exists() || File(tmp.root, "x").exists())
+        assertEquals("-oProxyCommand=touch x", XdgApps.ssh(s, null).last())
+        // In one piece, it has to come apart the same way.
+        val whole = XdgApps.running(listOf("tilix"), command)
+        assertEquals("-e", whole[1])
+        val parts = ProcessBuilder("sh", "-c", "for a in ${whole[2]}; do printf '%s\\0' \"\$a\"; done").start().inputStream.readBytes().decodeToString().split('\u0000').dropLast(1)
+        assertEquals(command, parts)
+        assertEquals(listOf("terminator", "-x") + command, XdgApps.running(listOf("terminator"), command))
+    }
+
     @Test fun recognized() {
         fun app(more: String) = DesktopApp.read("x", tmp.newFile().apply { writeText("[Desktop Entry]\nType=Application\nName=X\nExec=x\n$more\n") })!!
         assertTrue(app("Categories=GNOME;TerminalEmulator;System;").isTerminal)

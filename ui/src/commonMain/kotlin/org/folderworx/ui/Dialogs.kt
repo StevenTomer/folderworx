@@ -83,7 +83,7 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, shell: Shell) {
         is Dialog.ConfirmDelete -> DeleteDialog(model, d, close)
         is Dialog.Properties -> PropertiesDialog(model, d.entries, close)
         is Dialog.OpenWith -> OpenWithDialog(model, d, shell, close)
-        is Dialog.ChooseTerminal -> TerminalDialog(model, d, close)
+        is Dialog.ChooseTerminal -> TerminalDialog(d, close)
         is Dialog.GoTo -> GoToDialog(model, d.text, close)
         is Dialog.ConfirmTransfer -> TransferDialog(model, d, close)
         Dialog.ViewOptions -> ViewDialog(model, close)
@@ -278,13 +278,13 @@ private fun AppLine(app: AppChoice, click: () -> Unit) = Row(
 }
 
 @Composable
-private fun TerminalDialog(model: BrowserModel, d: Dialog.ChooseTerminal, close: () -> Unit) = AlertDialog(
+private fun TerminalDialog(d: Dialog.ChooseTerminal, close: () -> Unit) = AlertDialog(
     onDismissRequest = close, title = { Text("Which terminal?") },
     text = {
         Column {
             Text("It will be used from now on. You can change it in the settings.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                d.apps.forEach { a -> AppLine(a) { close(); model.terminalChosen(a, d.folder) } }
+                d.apps.forEach { a -> AppLine(a) { close(); d.chosen(a) } }
             }
         }
     },
