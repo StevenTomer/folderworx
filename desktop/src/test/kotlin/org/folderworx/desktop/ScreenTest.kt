@@ -208,6 +208,8 @@ class ScreenTest {
     /** Everything that can be clicked has a menu, and no other reaction to the right button. */
     @Test fun rightClicks() {
         File(home, "Empty").mkdirs()
+        // Not those of whoever runs this, who may have none.
+        runBlocking { graph.settings.setFavorites(listOf("Documents", "Pictures").map { Location.local(home.path + "/$it") }) }
         start()
         fun menu(at: Offset, vararg expected: String) {
             val before = ui { model.pane.place }
