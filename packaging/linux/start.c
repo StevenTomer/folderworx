@@ -119,7 +119,10 @@ int main(int argc, char **argv) {
     // From <folder>/bin/folderworx to <folder>.
     for (int i = 0; i < 2; i++) { char *s = strrchr(home, '/'); if (!s) return fail("its own folder can't be found."); *s = 0; }
     // Without any language, as root often is, Java could not read names with more than plain English letters.
-    if (!getenv("LC_ALL") && setlocale(LC_CTYPE, "") && !strcmp(nl_langinfo(CODESET), "ANSI_X3.4-1968") && setlocale(LC_CTYPE, "C.UTF-8")) setenv("LC_CTYPE", "C.UTF-8", 1);
+    if (setlocale(LC_CTYPE, "") && !strcmp(nl_langinfo(CODESET), "ANSI_X3.4-1968") && setlocale(LC_CTYPE, "C.UTF-8")) {
+        const char *all = getenv("LC_ALL");
+        setenv(all && *all ? "LC_ALL" : "LC_CTYPE", "C.UTF-8", 1);
+    }
     setlocale(LC_CTYPE, "C");
     // Java wants a thread of its own, the first one's stack is special.
     pthread_attr_t how;

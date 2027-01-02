@@ -16,6 +16,7 @@ try() {
     if [ $code = 0 ]; then echo "ok: starts and closes as $who"; else echo "Failed: ended with $code as $who"; cat /tmp/out; bad=1; fi
 }
 try root env
+try "root with LC_ALL=C" env LC_ALL=C
 try "a user" setpriv --reuid u --regid u --clear-groups env HOME=/home/u
 exit $bad
 IN
