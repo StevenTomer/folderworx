@@ -29,7 +29,7 @@ $CC -shared -static-libgcc -o archive.dll archive.def -Wl,--whole-archive .libs/
 $H-strip -o "$2/archive.dll" archive.dll
 # Only what every Windows has.
 $H-objdump -p "$2/archive.dll" | awk '/DLL Name/ { print tolower($3) }' | sort | tee /tmp/needs
-! grep -vxE '(kernel32|advapi32|bcrypt|crypt32|user32|ws2_32|ole32|xmllite|ucrtbase|api-ms-win-crt-.*)\.dll' /tmp/needs
+if grep -vxE '(kernel32|advapi32|bcrypt|crypt32|user32|ws2_32|ole32|xmllite|ucrtbase|api-ms-win-crt-.*)\.dll' /tmp/needs; then echo 'not on every Windows'; exit 1; fi
 cd ..; mkdir -p "$2/licenses"
 cp libarchive-*/COPYING "$2/licenses/libarchive.txt"; cp zlib-*/LICENSE "$2/licenses/zlib.txt"; cp bzip2-*/LICENSE "$2/licenses/bzip2.txt"
 cp xz-*/COPYING.0BSD "$2/licenses/xz.txt"; cp zstd-*/LICENSE "$2/licenses/zstd.txt"; cp lz4-*/lib/LICENSE "$2/licenses/lz4.txt"

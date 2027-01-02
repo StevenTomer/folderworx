@@ -20,7 +20,7 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !define MUI_ICON "${STAGE}\share\folderworx.ico"
 !define MUI_UNICON "${STAGE}\share\folderworx.ico"
 !define MUI_FINISHPAGE_RUN "$WINDIR\explorer.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\FolderWorX.exe"'
+!define MUI_FINISHPAGE_RUN_PARAMETERS "$\"$INSTDIR\FolderWorX.exe$\""
 !define MUI_FINISHPAGE_RUN_TEXT "Start FolderWorX"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

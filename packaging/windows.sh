@@ -72,7 +72,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e SOURCE_DATE_EPOCH -v "$ro
     icotool -c -o folderworx.ico 16.png 20.png 24.png 32.png 40.png 48.png 64.png --raw=256.png
     cp /p/packaging/windows/start.* .
     \$H-windres -DVERSION_NUMBERS=$numbers '-DVERSION_TEXT=\\\"$version\\\"' start.rc -o start.res.o
-    \$H-gcc -O2 -Wall -Wextra -municode -mwindows -static-libgcc -fstack-protector-strong -D_WIN32_WINNT=0x0A00 -I/jni -I/jni/win32 start.c start.res.o -o FolderWorX.exe -lole32 -lshell32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp
+    \$H-gcc -O2 -Wall -Wextra -municode -mwindows -static -fstack-protector-strong -D_WIN32_WINNT=0x0A00 -I/jni -I/jni/win32 start.c start.res.o -o FolderWorX.exe -lole32 -lshell32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp
+    \$H-objdump -p FolderWorX.exe | sed -n 's/.*DLL Name: //p' > needs
+    if grep -vixE '(kernel32|advapi32|shell32|ole32|user32|api-ms-win-crt-.*)\.dll' needs; then echo 'not on every Windows'; exit 1; fi
     \$H-strip FolderWorX.exe; cp FolderWorX.exe /o/folderworx-$version/; cp folderworx.ico /o/folderworx-$version/share/"
 find $out -exec touch -hd @$SOURCE_DATE_EPOCH {} +
 zip=build/packages/folderworx-$version-windows-x64.zip setup=folderworx-$version-windows-x64-setup.exe

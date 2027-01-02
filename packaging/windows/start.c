@@ -17,7 +17,8 @@ static int fail(const wchar_t *why) {
     return 1;
 }
 
-// Java takes its options in the system's old character set. A folder whose name doesn't fit into that has a short name, too.
+// Java takes its options in the program's character set. The manifest makes that UTF-8, but only since Windows 10 1903.
+// Before that, a folder whose name doesn't fit into that has a short name, too.
 static int narrow(const wchar_t *w, char *out, int size) {
     BOOL lost = FALSE;
     if (WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w, -1, out, size, NULL, &lost) && !lost) return 1;
