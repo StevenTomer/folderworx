@@ -29,6 +29,17 @@ if [ "$(cat build/native/made 2>/dev/null)" != "$mark" ]; then
     rm -r "$only"; echo "$mark" > build/native/made
 fi
 
+starter=build/starter/folderworx
+mark=$(cat packaging/sources.sha256 packaging/linux/start.c packaging/linux.sh | sha256sum)
+if [ "$(cat build/starter/made 2>/dev/null)" != "$mark" ]; then
+    rm -rf build/starter; mkdir -p build/starter
+    docker run --rm -v "$root/packaging/linux:/src:ro" -v "$java/include:/jni:ro" -v "$root/build/starter:/out" $old bash -euc "
+        dnf -qy install gcc > /dev/null 2>&1
+        gcc -O2 -Wall -Wextra -Werror -fPIE -pie -fstack-protector-strong -D_FORTIFY_SOURCE=2 -I/jni -I/jni/linux /src/start.c -o /out/folderworx -s -Wl,-z,relro,-z,now -ldl -lpthread
+        chown $(id -u):$(id -g) /out/folderworx"
+    echo "$mark" > build/starter/made
+fi
+
 # Gradle would keep a runtime made from another Java of the same version.
 ./gradlew -q -Pfolderworx.jdk="$java" :desktop:createRuntimeImage --rerun :desktop:createDistributable
 app=desktop/build/compose/binaries/main/app/folderworx
@@ -36,6 +47,8 @@ app=desktop/build/compose/binaries/main/app/folderworx
 stage=build/stage; out=build/packages
 rm -rf $stage $out build/portable; mkdir -p $stage/usr/{bin,lib,share/{applications,metainfo,doc/folderworx/licenses,icons/hicolor/{scalable,512x512}/apps}} $out
 cp -a $app $stage/usr/lib/folderworx
+# Our own starter instead of jpackage's.
+rm $stage/usr/lib/folderworx/{bin/folderworx,lib/libapplauncher.so}; install -m 755 $starter $stage/usr/lib/folderworx/bin/folderworx
 python3 packaging/trim-icons.py $stage/usr/lib/folderworx/lib/app
 # Belongs next to the other license texts, not to the program.
 mv $stage/usr/lib/folderworx/lib/app/resources/licenses/* $stage/usr/share/doc/folderworx/licenses/; rmdir $stage/usr/lib/folderworx/lib/app/resources/licenses

@@ -59,6 +59,8 @@ jobs:
           log-accepted-android-sdk-licenses: 'false'
       - name: Build the packages
         run: packaging/linux.sh
+      - name: Install and start
+        run: packaging/linux/check.sh
       - name: Start the test server
         run: |
           docker build -t fwx-test testserver
