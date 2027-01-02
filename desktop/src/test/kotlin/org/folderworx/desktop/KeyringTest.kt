@@ -15,6 +15,7 @@ import java.io.File
 import java.io.IOException
 
 class KeyringTest {
+    @org.junit.Before fun onlyOnLinux() = org.junit.Assume.assumeFalse(org.folderworx.vfs.Location.isWindows)
     @get:Rule val tmp = TemporaryFolder()
     private val server = Server("1", "sftp", "nas", "10.0.0.1", user = "me")
 

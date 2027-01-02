@@ -47,7 +47,7 @@ compose.desktop.application {
 }
 
 // Tests never put anything on a screen, and never touch the clipboard of whoever runs them.
-tasks.test { providers.gradleProperty("testHome").orNull?.let { systemProperty("user.home", it) }; testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }; systemProperty("java.awt.headless", "true"); systemProperty("compose.application.resources.dir", rootProject.file("build/native/linux-x64").path); providers.environmentVariable("FWX_TEST_SERVERS").orNull?.let { environment("FWX_TEST_SERVERS", it) }; environment.remove("DISPLAY"); environment.remove("WAYLAND_DISPLAY"); maxHeapSize = "1g"; maxParallelForks = 3 }
+tasks.test { providers.gradleProperty("testHome").orNull?.let { systemProperty("user.home", it) }; testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }; systemProperty("java.awt.headless", "true"); systemProperty("compose.application.resources.dir", rootProject.file(if (System.getProperty("os.name").startsWith("Windows")) "build/native/windows-x64" else "build/native/linux-x64").path); providers.environmentVariable("FWX_TEST_SERVERS").orNull?.let { environment("FWX_TEST_SERVERS", it) }; environment.remove("DISPLAY"); environment.remove("WAYLAND_DISPLAY"); maxHeapSize = "1g"; maxParallelForks = 3 }
 
 // With its parts for all systems, for packaging/windows.sh.
 tasks.register<Sync>("drawingLibrary") {

@@ -1,6 +1,6 @@
 # FolderWorX
 
-An open-source file manager for Android and Linux: find a file, open it. On phones and tablets it is made for touch, on a PC
+An open-source file manager for Android, Windows and Linux: find a file, open it. On phones and tablets it is made for touch, on a PC
 for mouse and keyboard, and the two connect to each other.
 
 **[Download](https://tomerhome.org/utils/android/#folderworx)**
@@ -21,7 +21,7 @@ for mouse and keyboard, and the two connect to each other.
 - **Manage**: copy, move, rename many files at once with a preview, trash with undo, tabs, sortable columns, compact list
   and thumbnails. Copies run in the background and can be paused. A file only gets its name once it is complete, and a
   move deletes the original only after the copy has arrived.
-- **Your other devices**: connect two devices that run FolderWorX, Android or Linux, and see their folders next to each other.
+- **Your other devices**: connect two devices that run FolderWorX, on Android, Windows or Linux, and see their folders next to each other.
   They find each other on your network or over Bluetooth, and copy over Wi-Fi, directly between the two if there is no
   router (not between two PCs). If Wi-Fi goes
   away, the copy continues over Bluetooth. You confirm a code on both screens once; everything is encrypted.
@@ -32,9 +32,9 @@ for mouse and keyboard, and the two connect to each other.
 - **Storage used**: which folders and files take up the space.
 
 No ads, no accounts, no tracking. The app only connects to the servers and devices you add. Passwords are encrypted with a key that
-stays on the device; on Linux, the desktop's password store keeps it.
+stays on the device; on a PC, Windows or the Linux desktop's password store protects them.
 
-Requires Android 11 or later, or 64-bit Linux on Intel or AMD. On Android, the app needs the "All files" permission, and Android 17 also asks before it may reach
+Requires Android 11 or later, 64-bit Windows 10 or 11, or 64-bit Linux, both on Intel or AMD. On Android, the app needs the "All files" permission, and Android 17 also asks before it may reach
 devices on your network. Without root, Android does not let any app see other apps' `Android/data` and `Android/obb`
 folders.
 
@@ -47,9 +47,10 @@ folders.
 The server tests need a throwaway server, see [testserver](testserver/README.md). The archive tests run on a device
 or emulator: `./gradlew connectedDebugAndroidTest`. See [PLAN.md](PLAN.md) for the design.
 
-The Linux app: `./gradlew :desktop:run`, its tests: `./gradlew :desktop:test`. `packaging/linux.sh` makes the .deb, the .rpm
+The PC app: `./gradlew :desktop:run`, its tests: `./gradlew :desktop:test`. `packaging/linux.sh` makes the .deb, the .rpm
 and the portable .tar.gz in `build/packages`. They bring their own Java and libarchive, and run on 64-bit Intel and AMD
-systems with glibc 2.28 or later, such as Debian 10, Ubuntu 20.04, Fedora 29 and newer.
+systems with glibc 2.28 or later, such as Debian 10, Ubuntu 20.04, Fedora 29 and newer. `packaging/windows.sh` makes the Windows installer and the portable .zip, also on
+Linux; `packaging/windows/check.ps1` then tries them on Windows.
 
 ## License
 

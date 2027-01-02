@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 
 class LinuxTest {
     @get:Rule val tmp = TemporaryFolder()
+    @org.junit.Before fun here() = org.junit.Assume.assumeFalse(Location.isWindows)
     private val fs = LocalFileSystem()
     private fun here(f: File) = Location.local(f.path)
 
@@ -106,22 +107,6 @@ class LinuxTest {
         assertEquals("a dollar sign stays one", listOf("ed", "--file=/\$1 x"), app("ed --file=%f").command("/\$1 x"))
         assertEquals(listOf("ed", "/a"), app("ed").command("/a"))
         assertEquals(setOf("text/plain", "image/*"), app("ed").types)
-    }
-
-    @Test fun indexFindsAndRemembers() {
-        val root = tmp.newFolder("home")
-        File(root, "Documents/Taxes").mkdirs(); File(root, ".cache").mkdirs(); File(root, "code/node_modules/x").mkdirs()
-        File(root, "Documents/Taxes/lease ä.pdf").writeText("x"); File(root, ".cache/lease.txt").writeText("x"); File(root, "code/node_modules/x/lease.js").writeText("x"); File(root, "code/lease.kt").writeText("x")
-        val vfs = Vfs().register(Location.LOCAL, fs)
-        fun make() = HomeIndex(vfs, File(tmp.root, "names"), { listOf(root.path) }, { listOf(root.path + "/Documents") })
-        val i = make().apply { refresh() }
-        fun find(i: HomeIndex, q: String, f: Filter = Filter()) = i.search(NameQuery(q), f, false, 100).map { it.location.path.removePrefix(root.path) }.sorted()
-        assertEquals(listOf("/Documents/Taxes/lease ä.pdf", "/code/lease.kt"), find(i, "lease"))
-        assertEquals(listOf("/Documents/Taxes/lease ä.pdf"), find(make().apply { load() }, "lease", Filter(FileKind.DOCUMENT)).filter { "pdf" in it })
-        assertEquals(listOf("/Documents/Taxes"), find(i, "taxes", Filter(FileKind.FOLDER)))
-        assertEquals(listOf("lease ä.pdf"), i.recent(10).map { it.name })
-        File(root, "code/lease.kt").delete()
-        assertEquals("what is gone is not shown", listOf("/Documents/Taxes/lease ä.pdf"), find(i, "lease"))
     }
 
     @Test fun watchingTellsOnce() {

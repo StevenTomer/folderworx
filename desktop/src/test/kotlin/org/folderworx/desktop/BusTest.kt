@@ -9,6 +9,7 @@ import java.io.File
 
 /** On a message bus of its own, away from the one of whoever runs this. */
 class BusTest {
+    @org.junit.Before fun onlyOnLinux() = org.junit.Assume.assumeFalse(org.folderworx.vfs.Location.isWindows)
     @Test fun otherProgramsAreSeen() {
         assumeTrue(File("/usr/bin/dbus-daemon").exists())
         val bus = ProcessBuilder("/usr/bin/dbus-daemon", "--session", "--nofork", "--print-address").start()

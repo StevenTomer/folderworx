@@ -73,3 +73,60 @@ jobs:
           name: folderworx-linux
           path: build/packages/*
           if-no-files-found: error
+
+  windows-packages:
+    name: Windows packages (installer, portable)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.2 build-tools;37.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Build the packages
+        run: packaging/windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folderworx-windows
+          path: build/packages/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (tests, install, start, remove)
+    needs: windows-packages
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: folderworx-windows
+          path: build/packages
+      - name: Install, start and remove
+        shell: powershell
+        run: packaging/windows/check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: folderworx-windows-pictures
+          path: build/shots/*.png
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.2 build-tools;37.0.0'
+          log-accepted-android-sdk-licenses: 'false'
+      # With the libarchive from the package, which the step before has put in its place.
+      - name: Tests on Windows
+        shell: bash
+        run: ./gradlew --continue :core:test :desktop:test

@@ -9,6 +9,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class TerminalTest {
+    @org.junit.Before fun onlyOnLinux() = org.junit.Assume.assumeFalse(org.folderworx.vfs.Location.isWindows)
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun eachIsToldInItsOwnWay() {
