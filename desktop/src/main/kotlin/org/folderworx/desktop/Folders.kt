@@ -3,16 +3,17 @@ package org.folderworx.desktop
 import org.folderworx.vfs.Location
 import java.io.File
 
-/** Where things belong on Linux, as the XDG base directory rules say. */
+/** Where things belong: on Linux as the XDG base directory rules say, on Windows in the two folders for programs' data. */
 object Folders {
     val home: String = System.getProperty("user.home")
     private fun xdg(name: String, otherwise: String) = File(System.getenv(name)?.takeIf { it.startsWith("/") } ?: "$home/$otherwise")
     val configHome = xdg("XDG_CONFIG_HOME", ".config")
     val dataHome = xdg("XDG_DATA_HOME", ".local/share")
     val cacheHome = xdg("XDG_CACHE_HOME", ".cache")
-    val config = File(configHome, "folderworx")
-    val data = File(dataHome, "folderworx")
-    val cache = File(cacheHome, "folderworx")
+    private fun appData(name: String, otherwise: String) = File(System.getenv(name)?.ifBlank { null } ?: "$home\\AppData\\$otherwise", "FolderWorX")
+    val config = if (Location.isWindows) appData("APPDATA", "Roaming") else File(configHome, "folderworx")
+    val data = if (Location.isWindows) appData("LOCALAPPDATA", "Local") else File(dataHome, "folderworx")
+    val cache = if (Location.isWindows) File(data, "Cache") else File(cacheHome, "folderworx")
 
     /** Where programs and file types are described. The first one wins. */
     val shared: List<File> = (
@@ -22,12 +23,7 @@ object Folders {
         ).distinct().filter { it.isDirectory }
 
     /** Downloads, Documents and so on, under the names they have in the person's language. */
-    val own: List<Location> by lazy {
-        val named = runCatching { File(configHome, "user-dirs.dirs").readLines() }.getOrDefault(emptyList())
-            .mapNotNull { Regex("""^XDG_(\w+)_DIR="(.*)"""").find(it)?.destructured?.let { (k, v) -> k to v.replace("\$HOME", home) } }.toMap()
-        listOf("DOWNLOAD" to "Downloads", "DOCUMENTS" to "Documents", "PICTURES" to "Pictures", "MUSIC" to "Music", "VIDEOS" to "Videos", "DESKTOP" to "Desktop")
-            .map { (k, plain) -> File(named[k] ?: "$home/$plain") }.filter { it.isDirectory && it.path != home }.map { Location.local(it.path) }.distinct()
-    }
+    val own: List<Location> get() = Pc.here.own
 }
 
 /** For files that only this person may read. */

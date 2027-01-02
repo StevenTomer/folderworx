@@ -81,6 +81,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.folderworx.AppGraph
 import org.folderworx.data.Layout
+import org.folderworx.vfs.file
+import org.folderworx.vfs.shownPath
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
@@ -285,14 +287,14 @@ private fun folderCount(e: Entry): String? {
     if (!e.isDir || !e.location.isLocal) return null
     val hidden = LocalGraph.current.prefs.collectAsStateWithLifecycle().value?.showHidden == true
     val n by produceState<Int?>(null, e, hidden) {
-        value = withContext(Dispatchers.IO) { runCatching { java.io.File(e.location.path).list()?.count { hidden || !it.startsWith(".") } }.getOrNull() }
+        value = withContext(Dispatchers.IO) { runCatching { e.location.file.list()?.count { hidden || !it.startsWith(".") } }.getOrNull() }
     }
     return n?.let(::items)
 }
 
 fun placeOf(l: Location, graph: AppGraph): String {
     val dir = l.parent ?: return ""
-    val v = graph.volumes.volumeOf(dir) ?: return dir.path
+    val v = graph.volumes.volumeOf(dir) ?: return if (dir.isLocal) shownPath(dir.path) else dir.path
     return v.name + dir.path.removePrefix(v.location.path).replace("/", " › ")
 }
 

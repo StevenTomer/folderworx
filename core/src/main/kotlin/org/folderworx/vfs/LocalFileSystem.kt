@@ -16,7 +16,7 @@ import java.nio.file.attribute.BasicFileAttributes
 
 /** Files on the device, SD cards and readable USB drives. */
 open class LocalFileSystem(private val denied: (name: String) -> String = { "Android does not allow access to “$it”." }) : FileSystem {
-    protected fun path(l: Location): Path = File(l.path).toPath()
+    protected open fun path(l: Location): Path = l.file.toPath()
 
     override fun list(dir: Location, onBatch: (List<Entry>) -> Unit) = translate(dir) {
         if (isBlocked(dir.path)) throw AccessException(BLOCKED)
@@ -37,7 +37,7 @@ open class LocalFileSystem(private val denied: (name: String) -> String = { "And
 
     override fun stat(location: Location) = entry(location, path(location))
 
-    private fun entry(location: Location, p: Path): Entry? {
+    protected open fun entry(location: Location, p: Path): Entry? {
         val own = runCatching { Files.readAttributes(p, BasicFileAttributes::class.java, NOFOLLOW_LINKS) }.getOrNull() ?: return null
         val link = own.isSymbolicLink
         // A broken link is still listed, as a file, so it can be deleted.
@@ -48,8 +48,8 @@ open class LocalFileSystem(private val denied: (name: String) -> String = { "And
     override fun open(location: Location, write: Boolean): FileHandle = translate(location) {
         if (!Files.exists(path(location))) throw NotFoundException(location)
         // Reading a pipe or a device could wait forever.
-        if (Files.readAttributes(path(location), BasicFileAttributes::class.java).isOther) throw IOException("“${location.name}” is not an ordinary file.")
-        val f = RandomAccessFile(location.path, if (write) "rw" else "r")
+        if (isDevice(path(location))) throw IOException("“${location.name}” is not an ordinary file.")
+        val f = RandomAccessFile(path(location).toFile(), if (write) "rw" else "r")
         object : FileHandle {
             override fun size() = f.length()
             override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
@@ -66,7 +66,7 @@ open class LocalFileSystem(private val denied: (name: String) -> String = { "And
         }
     }
 
-    override fun output(location: Location): OutputStream = translate(location) { FileOutputStream(location.path) }
+    override fun output(location: Location): OutputStream = translate(location) { FileOutputStream(path(location).toFile()) }
 
     override fun mkdir(location: Location): Unit = translate(location) {
         if (Files.exists(path(location), NOFOLLOW_LINKS)) throw ExistsException(location)
@@ -90,14 +90,16 @@ open class LocalFileSystem(private val denied: (name: String) -> String = { "And
     override fun delete(location: Location, isDir: Boolean): Unit = translate(location) { Files.delete(path(location)) }
 
     override fun setModified(location: Location, time: Long) {
-        File(location.path).setLastModified(time)
+        path(location).toFile().setLastModified(time)
     }
 
     override fun freeSpace(location: Location): Long? {
-        var f: File? = File(location.path)
+        var f: File? = location.file
         while (f != null && !f.exists()) f = f.parentFile
         return f?.usableSpace
     }
+
+    protected open fun isDevice(p: Path) = Files.readAttributes(p, BasicFileAttributes::class.java).isOther
 
     private inline fun <T> translate(l: Location, block: () -> T): T = try {
         block()

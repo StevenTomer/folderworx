@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.folderworx.vfs.moveOver
 import org.folderworx.vfs.FileSystem
 import org.folderworx.vfs.Location
 import org.json.JSONArray
@@ -90,7 +91,7 @@ class Links(
         val a = JSONArray(_known.value.map { JSONObject().put("id", it.id).put("name", it.name).put("address", it.address) })
         val fresh = File(file.path + ".new")
         fresh.writeText(JSONObject().put("sharing", _sharing.value).put("devices", a).toString())
-        fresh.renameTo(file)
+        fresh.moveOver(file)
     }
 
     val hasBluetooth get() = radio.exists

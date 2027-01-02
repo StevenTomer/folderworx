@@ -1,5 +1,6 @@
 package org.folderworx.vfs
 
+import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 
@@ -9,6 +10,7 @@ import java.net.URLEncoder
  * [authority] is empty for local files, the saved server's id for smb, sftp, ftp and dav, and the
  * archive file's own location (as a string) for paths inside an archive.
  * [path] is absolute, uses "/", and never ends in "/" except for the root itself.
+ * On Windows, "C:\\Users" is "/C:/Users", and the root holds the drives.
  */
 data class Location(val scheme: String, val authority: String, val path: String) {
     val isRoot get() = path == "/"
@@ -47,11 +49,17 @@ data class Location(val scheme: String, val authority: String, val path: String)
         const val PEER = "peer"
         const val ARCHIVE = "archive"
 
-        fun local(path: String) = Location(LOCAL, "", normalize(path))
+        /** Takes the system's own way to write a path, too. */
+        fun local(path: String) = Location(LOCAL, "", normalize(if (isWindows) path.replace('\\', '/') else path))
+
+        val isWindows = File.separatorChar == '\\'
+        private val drive = Regex("^/?[A-Za-z]:([/\\\\].*)?$")
+        /** Whether this is how a whole path is written on Windows: "C:", "C:/x" or "C:\\x". */
+        fun startsWithDrive(text: String) = drive.matches(text)
 
         fun parse(text: String): Location? {
             val i = text.indexOf("://")
-            if (i <= 0) return if (text.startsWith("/")) local(text) else null
+            if (i <= 0) return if (text.startsWith("/") || isWindows && startsWithDrive(text)) local(text) else null
             val rest = text.substring(i + 3)
             val slash = rest.indexOf('/')
             if (slash < 0) return null
@@ -73,3 +81,19 @@ data class Location(val scheme: String, val authority: String, val path: String)
         fun isSafeName(name: String) = name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\u0000' !in name
     }
 }
+
+/** What Java and the system call this local place. */
+val Location.file: File get() = localFile(path)
+
+fun localFile(path: String): File = when {
+    !Location.isWindows -> File(path)
+    // "C:" alone would be whatever folder is current on that drive.
+    path.length == 3 && path[2] == ':' -> File(path.drop(1) + "\\")
+    else -> File(path)
+}
+
+/** How people on this system write the path of a local place. */
+fun shownPath(path: String, windows: Boolean = Location.isWindows): String = if (!windows || !Location.startsWithDrive(path)) path else path.trimStart('/').replace('/', '\\').let { if (it.length == 2) "$it\\" else it }
+
+/** Puts a finished file in the place of an older one. Plain renaming refuses that on Windows. */
+fun File.moveOver(to: File) { java.nio.file.Files.move(toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }

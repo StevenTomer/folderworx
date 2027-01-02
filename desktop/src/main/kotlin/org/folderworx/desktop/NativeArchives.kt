@@ -52,14 +52,18 @@ private interface LibArchive : Library {
 }
 
 /** The libarchive that comes with the app or the system. */
-object LinuxArchives : ArchiveLibrary {
+object NativeArchives : ArchiveLibrary {
     private val lib: LibArchive by lazy {
         // Names in archives are turned into UTF-8 by way of the C library's idea of the language.
-        runCatching { com.sun.jna.Function.getFunction("c", "setlocale").invokePointer(arrayOf<Any>(0, "C.UTF-8")) }
-        val own = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "libarchive.so.13") }?.takeIf { it.exists() }?.path
-        val names = listOfNotNull(own, "libarchive.so.13", "archive")
+        runCatching { if (isWindows) com.sun.jna.Function.getFunction("ucrtbase", "setlocale").invokePointer(arrayOf<Any>(0, ".UTF-8")) else com.sun.jna.Function.getFunction("c", "setlocale").invokePointer(arrayOf<Any>(0, "C.UTF-8")) }
+        val file = if (isWindows) "archive.dll" else "libarchive.so.13"
+        val own = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, file) }?.takeIf { it.exists() }?.path
+        // Windows has an old one of its own, which is not for others.
+        val names = if (isWindows) listOfNotNull(own) else listOfNotNull(own, file, "archive")
         names.firstNotNullOfOrNull { n -> try { Native.load(n, LibArchive::class.java) } catch (_: UnsatisfiedLinkError) { null } } ?: throw IOException("Archives can’t be read: libarchive is not installed.")
     }
+
+    private val isWindows get() = org.folderworx.vfs.Location.isWindows
 
     override fun read(from: FileHandle, raw: Boolean, password: String?): ArchivePass = Pass(from, raw, password)
 
@@ -113,7 +117,7 @@ object LinuxArchives : ArchiveLibrary {
             if (r == EOF) return null
             check(r)
             val entry = e.value
-            val type = lib.archive_entry_filetype(entry)
+            val type = lib.archive_entry_filetype(entry) and 0xffff
             val encrypted = lib.archive_entry_is_data_encrypted(entry) != 0
             fun text(p: Pointer?) = p?.let { it.getByteArray(0, it.indexOf(0, 0).toInt()) }
             return ArchiveHeader(

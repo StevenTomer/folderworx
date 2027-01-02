@@ -13,7 +13,11 @@ object SystemLook {
     var dark by mutableStateOf(false); private set
 
     /** Asked again whenever the window comes to the front. Away from the screen's thread. */
-    fun refresh() { dark = portal() ?: kde() ?: gnome() ?: false }
+    fun refresh() { dark = Pc.here.isDark() }
+}
+
+internal object LinuxLook {
+    fun isDark() = portal() ?: kde() ?: gnome() ?: false
 
     private fun portal(): Boolean? = runCatching {
         sessionBus().use { c ->

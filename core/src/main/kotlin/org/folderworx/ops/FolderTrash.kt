@@ -3,6 +3,7 @@ package org.folderworx.ops
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.LocalFileSystem
 import org.folderworx.vfs.Location
+import org.folderworx.vfs.file
 import java.io.File
 import java.io.IOException
 import java.util.Properties
@@ -58,7 +59,7 @@ class FolderTrash(private val fs: LocalFileSystem, private val volumeRoots: () -
     /** Puts it back where it was, under a new name if that one has been taken since. */
     override fun restore(t: Trashed): Location {
         val folder = t.original.parent!!
-        File(folder.path).mkdirs()
+        folder.file.mkdirs()
         var target = t.original
         var n = 2
         while (fs.stat(target) != null) target = folder.child(Transfer.numbered(t.original.name, n++, t.entry.isDir))

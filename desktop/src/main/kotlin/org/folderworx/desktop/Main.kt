@@ -29,6 +29,7 @@ import org.folderworx.ui.Shell
 import org.folderworx.ui.pressed
 import org.folderworx.ui.titleOf
 import org.folderworx.vfs.Location
+import org.folderworx.vfs.file
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import androidx.compose.runtime.collectAsState
@@ -164,7 +165,7 @@ fun main(arguments: Array<String>) {
 
 private fun placeFor(argument: String): Location? {
     val l = (if (argument.startsWith("file:")) runCatching { Location.local(File(java.net.URI(argument)).path) }.getOrNull() else Location.parse(argument)) ?: Location.local(File(argument).absolutePath)
-    return if (l.isLocal && File(l.path).isFile) l.parent else l
+    return if (l.isLocal && l.file.isFile) l.parent else l
 }
 
 private fun painterResource() = BitmapPainter(Image.makeFromEncoded(DesktopGraph::class.java.getResourceAsStream("/folderworx.png")!!.readBytes()).toComposeImageBitmap())

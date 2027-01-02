@@ -37,7 +37,7 @@ interface Control {
     fun conflict(source: Entry, existing: Entry): Decision = Decision(Resolution.SKIP)
 }
 
-data class Outcome(val done: Int, val skipped: Int, val failures: List<Failure>, val moved: List<Moved>, val created: List<Location>)
+data class Outcome(val done: Int, val skipped: Int, val failures: List<Failure>, val moved: List<Moved>, val created: List<Location>, /** How many got another name, as theirs is not possible there. */ val renamed: Int = 0)
 
 /**
  * Copies, moves and deletes, across any mix of file systems.
@@ -49,12 +49,13 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
     private var progress = Progress()
     private var done = 0
     private var skipped = 0
+    private var renamed = 0
     private val failures = ArrayList<Failure>()
     private val moved = ArrayList<Moved>()
     private val created = ArrayList<Location>()
     private var standing: Resolution? = null
 
-    private fun outcome() = Outcome(done, skipped, failures, moved, created)
+    private fun outcome() = Outcome(done, skipped, failures, moved, created, renamed)
 
     fun copy(sources: List<Location>, destination: Location) = transfer(sources, destination, move = false)
     fun move(sources: List<Location>, destination: Location) = transfer(sources, destination, move = true)
@@ -96,8 +97,10 @@ class Transfer(private val vfs: Vfs, private val control: Control) {
         progress = progress.copy(current = source.location.name)
         control.progress(progress)
         val from = source.location
-        var target = destination.child(from.name)
-        val there = vfs[target]
+        val there = vfs[destination]
+        val fits = there.fitting(from.name)
+        if (fits != from.name) renamed++
+        var target = destination.child(fits)
         val asLink = source.isLink && from.isLocal && target.isLocal && there.linksAsLinks
         val asFolder = source.isDir && !asLink
         var existing = there.stat(target)

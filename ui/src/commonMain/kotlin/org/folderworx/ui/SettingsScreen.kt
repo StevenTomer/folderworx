@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.folderworx.vfs.shownPath
 import org.folderworx.AppGraph
 import org.folderworx.data.Prefs
 import org.folderworx.data.ThemeChoice
@@ -68,7 +69,7 @@ fun SettingsScreen(graph: AppGraph, prefs: Prefs, onClose: () -> Unit) {
         if (graph.platform.hasWallpaperColors) line("Colors from the wallpaper", onClick = { set { setDynamicColor(!prefs.dynamicColor) } }) { Switch(prefs.dynamicColor, { set { setDynamicColor(it) } }) }
         SectionTitle("Folders")
         line("Show hidden files", "Names that start with a dot", { set { setShowHidden(!prefs.showHidden) } }) { Switch(prefs.showHidden, { set { setShowHidden(it) } }) }
-        line("Open at", if (prefs.startFolder == null) "Start screen with recent files" else prefs.startFolder.path)
+        line("Open at", if (prefs.startFolder == null) "Start screen with recent files" else shownPath(prefs.startFolder.path))
         Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(prefs.startFolder == null, { set { setStartFolder(null) } }, { Text("Start screen") })
             FilterChip(prefs.startFolder == home, { set { setStartFolder(home) } }, { Text(graph.volumes.volumeOf(home)?.takeIf { it.location == home }?.name ?: home.name) })

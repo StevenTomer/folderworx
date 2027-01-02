@@ -5,6 +5,7 @@ import org.folderworx.vfs.Entry
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.NotFoundException
 import org.folderworx.vfs.Vfs
+import org.folderworx.vfs.moveOver
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -46,7 +47,7 @@ class Borrowed(private val folder: File, private val vfs: Vfs, private val jobs:
             there?.let { o.put("there", put(it)) }
             val fresh = File(dir, "$NOTE.new")
             fresh.writeText(o.toString())
-            if (!fresh.renameTo(File(dir, NOTE))) throw IOException("The copy of “${of.name}” could not be stored.")
+            try { fresh.moveOver(File(dir, NOTE)) } catch (e: IOException) { throw IOException("The copy of “${of.name}” could not be stored.", e) }
         }
     }
 

@@ -10,7 +10,6 @@ import org.folderworx.desktop.dbus.BluezDevice
 import org.folderworx.desktop.dbus.Profile
 import org.folderworx.desktop.dbus.ProfileManager
 import org.folderworx.link.Links
-import org.folderworx.link.Radio
 import org.folderworx.link.RadioConnection
 import org.folderworx.link.RadioDoor
 import org.folderworx.link.StreamSocket
@@ -90,8 +89,7 @@ class LinuxRadio(
     private val notes: File? = null,
     /** Whether the device with this address may connect now. */
     private val welcome: (address: String) -> Boolean = { false },
-) : Radio {
-    class Near(val name: String, val address: String)
+) : PcRadio {
     private class State(val adapter: String? = null, val on: Boolean = false, val name: String? = null)
 
     private val bus = Bus()
@@ -104,7 +102,7 @@ class LinuxRadio(
 
     private fun devices() = bus.now.getRemoteObject(BLUEZ, "/", ObjectManager::class.java).GetManagedObjects()
 
-    fun refresh() {
+    override fun refresh() {
         state = try {
             devices().entries.filter { "org.bluez.Adapter1" in it.value }.minByOrNull { it.key.path }?.let { (path, types) ->
                 val a = types["org.bluez.Adapter1"]!!
@@ -336,7 +334,7 @@ class LinuxRadio(
     }.getOrDefault(emptyList())
 
     /** Looks around for [seconds], and lets others see this computer meanwhile. */
-    fun search(seconds: Int, found: (List<Near>) -> Unit) {
+    override fun search(seconds: Int, found: (List<Near>) -> Unit) {
         val path = adapter()
         val a = bus.now.getRemoteObject(BLUEZ, path, Adapter::class.java)
         try {
@@ -348,7 +346,7 @@ class LinuxRadio(
     }
 
     @Volatile private var shownBefore = true
-    fun show(on: Boolean) {
+    override fun show(on: Boolean) {
         runCatching {
             val a = state.adapter ?: return
             if (on) { shownBefore = bus.get(BLUEZ, a, "org.bluez.Adapter1", "Discoverable") == true; bus.set(BLUEZ, a, "org.bluez.Adapter1", "Discoverable", true) }

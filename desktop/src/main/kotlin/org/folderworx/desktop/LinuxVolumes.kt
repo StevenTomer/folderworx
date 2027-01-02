@@ -1,7 +1,6 @@
 package org.folderworx.desktop
 
 import org.folderworx.data.Volume
-import org.folderworx.data.Volumes
 import org.folderworx.link.SharedVolume
 import org.folderworx.vfs.Location
 import java.io.File
@@ -29,7 +28,7 @@ class Mount(val source: String, val path: String, val type: String, val writable
 }
 
 /** The person's own folder, the whole disk, and whatever else is plugged in or mounted. */
-class LinuxVolumes(private val home: String = Folders.home, private val mounts: () -> List<Mount> = { Mount.all() }) : Volumes {
+class LinuxVolumes(private val home: String = Folders.home, private val mounts: () -> List<Mount> = { Mount.all() }) : PcVolumes {
     private val space = ConcurrentHashMap<String, Pair<Long, Long>>()
     private val asking = Executors.newCachedThreadPool { Thread(it, "free space").apply { isDaemon = true } }
 
@@ -62,7 +61,7 @@ class LinuxVolumes(private val home: String = Folders.home, private val mounts: 
 
     /** Searched when nothing else is asked for. The whole disk would take too long, and is mostly not the person's. */
     /** What other devices see: everything, by its name here. Two disks can have the same name. */
-    fun shared(): List<SharedVolume> {
+    override fun shared(): List<SharedVolume> {
         val used = HashSet<String>()
         return known().map { v -> var n = v.name; var i = 2; while (!used.add(n)) n = "${v.name} ${i++}"; SharedVolume(n, v.location.path) }
     }

@@ -43,6 +43,7 @@ data class Job(
     val bytesPerSecond: Long = 0,
     val failures: List<Failure> = emptyList(),
     val skipped: Int = 0,
+    val renamed: Int = 0,
     /** Puts everything back, when that is possible. */
     val undo: Work? = null,
     val pauseReason: String? = null,
@@ -238,7 +239,7 @@ class Jobs(private val system: JobsHome, private val scope: CoroutineScope, priv
             problem = e.message ?: e.javaClass.simpleName
         }
         val failures = result?.failures.orEmpty() + listOfNotNull(problem?.let { Failure(sources.firstOrNull() ?: Location.local("/"), it) })
-        edit(id) { it.copy(state = state, failures = failures, skipped = result?.skipped ?: 0, undo = undo) }
+        edit(id) { it.copy(state = state, failures = failures, skipped = result?.skipped ?: 0, renamed = result?.renamed ?: 0, undo = undo) }
         lock.withLock { paused -= id; cancelled -= id }
         announce(work, result)
         _jobs.value.find { it.id == id }?.let(finished::tryEmit)

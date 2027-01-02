@@ -1,6 +1,7 @@
 package org.folderworx.net
 
 import org.folderworx.vfs.Location
+import org.folderworx.vfs.shownPath
 
 /** What somebody typed to go somewhere: a path, or the address of something on a server. */
 sealed interface Typed {
@@ -12,11 +13,13 @@ sealed interface Typed {
 
     companion object {
         /** [here] is the folder that is shown, from which a path without a beginning counts. */
-        fun parse(typed: String, here: Location?, home: Location, servers: List<Server>): Typed? {
+        fun parse(typed: String, here: Location?, home: Location, servers: List<Server>, windows: Boolean = Location.isWindows): Typed? {
             val text = typed.trim()
             val scheme = text.substringBefore("://", "").lowercase()
             return when {
                 text.isEmpty() -> null
+                windows && Location.startsWithDrive(text) -> Folder(Location(Location.LOCAL, "", Location.normalize(text.replace('\\', '/'))))
+                windows && (here ?: home).isLocal && '\\' in text && !text.startsWith("\\\\") -> parse(text.replace('\\', '/'), here, home, servers, windows)
                 text == "~" || text.startsWith("~/") -> Folder(Location.local(home.path + text.drop(1)))
                 text.startsWith("/") -> Folder(Location.local(text))
                 // As other programs write it, with %20 for a space.
@@ -56,7 +59,7 @@ sealed interface Typed {
 
         /** The other way around: what to show for a place, so that typing it leads there again. */
         fun show(l: Location, servers: List<Server>): String {
-            if (l.isLocal) return l.path
+            if (l.isLocal) return shownPath(l.path)
             val s = servers.find { it.id == l.authority && it.scheme == l.scheme } ?: return l.toString()
             if (s.scheme == Location.GDRIVE) return if (s.user.isEmpty()) l.toString() else "${s.scheme}://${s.user}${l.path}"
             val scheme = when (s.scheme) { Location.DAV -> if (s.encrypted) "https" else "http"; Location.FTP -> if (s.encrypted) "ftps" else "ftp"; else -> s.scheme }

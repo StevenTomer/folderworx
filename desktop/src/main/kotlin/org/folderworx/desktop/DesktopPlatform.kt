@@ -35,6 +35,7 @@ import org.folderworx.ui.Shell
 import org.folderworx.ui.readAtMost
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.Location
+import org.folderworx.vfs.file
 import java.awt.FileDialog
 import java.awt.datatransfer.StringSelection
 import java.io.File
@@ -68,7 +69,7 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
     /** Brings files here that other programs are to get. */
     var fetch: ((List<Location>) -> CompletableFuture<List<File>>)? = null
 
-    override val name get() = "Linux"
+    override val name get() = Pc.here.name
     override val version get() = VERSION
     override val deviceIcon get() = Icons.Default.Computer
     override val deviceTitle get() = "This PC"
@@ -77,13 +78,11 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
         Library("libarchive", "Reads archives", "BSD-2-Clause", "https://libarchive.org"),
         Library("zlib, bzip2, XZ Utils, Zstandard, LZ4, Mbed TLS", "Used by libarchive", "Zlib, bzip2, 0BSD, BSD-3-Clause, BSD-2-Clause, Apache-2.0", "https://libarchive.org"),
         Library("JNA", "Reaches the system’s own functions", "Apache-2.0", "https://github.com/java-native-access/jna"),
-        Library("dbus-java", "Talks to the desktop, © David M. and others", "MIT", "https://github.com/hypfvieh/dbus-java"),
-        Library("junixsocket", "Connects to the desktop, © Christian Kohlschütter", "Apache-2.0", "https://github.com/kohlschutter/junixsocket"),
         Library("JmDNS", "Finds devices and servers on the network", "Apache-2.0", "https://github.com/jmdns/jmdns"),
         Library("JSON-java", "Reads saved settings", "Public domain", "https://github.com/stleary/JSON-java"),
         Library("OpenJDK", "The Java runtime that comes with the app", "GPL-2.0 with Classpath Exception", "https://openjdk.org"),
         Library("Compose Multiplatform and Skia", "Interface on the PC", "Apache-2.0, Skia: BSD-3-Clause", "https://www.jetbrains.com/compose-multiplatform/"),
-    )
+    ) + Pc.here.libraries
     override val tap get() = "click"
     override val hasMouse get() = true
     override val canShare get() = false
@@ -105,7 +104,7 @@ class DesktopPlatform(private val drawDark: () -> Boolean = { SystemLook.dark })
         val done by rememberUpdatedState(picked)
         return {
             val d = FileDialog(java.awt.Frame.getFrames().firstOrNull { it.isShowing }, "Choose a file", FileDialog.LOAD)
-            d.directory = Folders.own.firstOrNull()?.path ?: Folders.home
+            d.directory = Folders.own.firstOrNull()?.file?.path ?: Folders.home
             d.isVisible = true
             d.files.firstOrNull()?.let { f -> done(runCatching { f.inputStream().use { it.readAtMost(limit) } }.getOrDefault(ByteArray(0))) }
         }
@@ -157,7 +156,7 @@ class DesktopShell(private val graph: DesktopGraph, private val say: (String) ->
     /** Other programs only know files on this computer, so they get a copy of all others. */
     private fun start(e: Entry, app: String, failed: () -> Unit): Boolean {
         if (e.location.isLocal) return graph.opener.start(app, e.location.path).also { if (!it) failed() }
-        if (graph.opener.app(app) == null) return false
+        if (!graph.opener.has(app)) return false
         graph.borrowed.open(e) { if (!graph.opener.start(app, it.path)) failed() }
         return true
     }

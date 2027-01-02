@@ -66,6 +66,7 @@ import org.folderworx.ops.fraction
 import org.folderworx.ops.Work
 import org.folderworx.search.Age
 import org.folderworx.search.SizeRange
+import org.folderworx.vfs.shownPath
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.Sort
@@ -404,7 +405,7 @@ private fun PropertiesDialog(model: BrowserModel, entries: List<Entry>, close: (
             SelectionContainer {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (single != null) {
-                        fact("Location", single.location.parent?.path ?: "/")
+                        fact("Location", single.location.parent?.let { if (it.isLocal) shownPath(it.path) else it.path } ?: "/")
                         fact("Type", if (single.isDir) "Folder" else Mime.of(single.location.name))
                         fact("Changed", formatFullDate(single.modified))
                         if (single.isLink) fact("Link", "This is a link to another place.")

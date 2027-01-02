@@ -14,9 +14,11 @@ data class Entry(
     val isLink: Boolean = false,
     /** Shown instead of the file name, for example for a server's share. */
     val label: String? = null,
+    /** Marked as hidden, where that is not a matter of the name. */
+    val markedHidden: Boolean = false,
 ) {
     val name get() = label ?: location.name
-    val isHidden get() = location.name.startsWith(".")
+    val isHidden get() = markedHidden || location.name.startsWith(".")
     val extension get() = if (isDir) "" else location.name.substringAfterLast('.', "").lowercase()
 }
 
@@ -56,6 +58,8 @@ interface FileSystem {
     fun mkdir(location: Location)
     /** Renames or moves within this file system. Fails rather than replace something. */
     fun rename(from: Location, to: Location)
+    /** The name under which something called [name] can be stored here. */
+    fun fitting(name: String): String = name
     /** Deletes one file, link or empty folder. Links are never followed. */
     fun delete(location: Location, isDir: Boolean)
     fun setModified(location: Location, time: Long)

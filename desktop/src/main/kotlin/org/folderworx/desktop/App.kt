@@ -75,10 +75,10 @@ fun App(graph: DesktopGraph, model: BrowserModel, shell: Shell, start: Location?
     } }
 }
 
-/** Opens pages in the person's own browser. Java's way to do that only works on some desktops. */
+/** Opens pages in the person's own browser. */
 private object Web : UriHandler {
     override fun openUri(uri: String) {
-        require(listOf(listOf("xdg-open"), listOf("gio", "open")).any { c -> DesktopApp.find(c[0]) != null && XdgApps.run(c + uri) }) { "no browser" }
+        require(Pc.here.browse(uri)) { "no browser" }
     }
 }
 

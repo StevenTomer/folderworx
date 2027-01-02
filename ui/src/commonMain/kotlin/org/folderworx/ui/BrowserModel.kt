@@ -130,8 +130,8 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
                     job.failures.isNotEmpty() -> if (job.failures.size == 1) job.failures[0].reason else "${job.failures.size} items had problems."
                     job.state == org.folderworx.ops.JobState.CANCELLED -> "Cancelled"
                     job.work is Work.Trash -> "Moved to the trash"
-                    job.work is Work.Copy -> "Copied" + skipped(job.skipped)
-                    job.work is Work.Move -> "Moved" + skipped(job.skipped)
+                    job.work is Work.Copy -> "Copied" + skipped(job.skipped) + renamed(job.renamed)
+                    job.work is Work.Move -> "Moved" + skipped(job.skipped) + renamed(job.renamed)
                     job.work is Work.Rename || job.work is Work.Restore -> if (job.undo != null) "Renamed" else "Restored"
                     job.work is Work.Custom -> (job.work as Work.Custom).done
                     else -> "Deleted"
@@ -151,6 +151,7 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
     /** What [begin] needs to come back to the same place. */
     fun trail(): List<String> = tabs.getOrNull(tab)?.save().orEmpty()
 
+    private fun renamed(n: Int) = if (n > 0) ". $n had a name that isn’t possible there, and got a similar one" else ""
     private fun skipped(n: Int) = if (n > 0) ", $n skipped" else ""
     fun panes() = tabs + listOfNotNull(second)
 

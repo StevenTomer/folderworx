@@ -1,6 +1,5 @@
 package org.folderworx.desktop
 
-import java.io.File
 import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Path
@@ -29,7 +28,7 @@ object Watch {
         val listener = { changed() }
         val key = synchronized(listeners) {
             // The same folder gives the same key again.
-            val k = try { File(path).toPath().register(service, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY) } catch (_: IOException) { return {} }
+            val k = try { org.folderworx.vfs.localFile(path).toPath().register(service, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY) } catch (_: IOException) { return {} }
             listeners.getOrPut(k) { ArrayList() } += listener
             k
         }

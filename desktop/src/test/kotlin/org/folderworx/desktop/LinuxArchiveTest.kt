@@ -22,7 +22,7 @@ class LinuxArchiveTest {
     private val dir = Files.createTempDirectory("fwx-out").toFile()
     private val cache = Files.createTempDirectory("fwx-cache").toFile()
     private val vfs = Vfs().register(Location.LOCAL, LinuxFileSystem())
-    private val archives = ArchiveFileSystem(vfs, cache, LinuxArchives).also { vfs.register(Location.ARCHIVE, it) }
+    private val archives = ArchiveFileSystem(vfs, cache, NativeArchives).also { vfs.register(Location.ARCHIVE, it) }
     private val packing = Packing(vfs, archives)
     private val none = object : Control {}
     private val bigHash = "689ee8f9f3f1747f0a2315f7a5a9774824428f88a269ae58b7b2884bcbf8af31"

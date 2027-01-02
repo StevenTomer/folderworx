@@ -1,5 +1,6 @@
 package org.folderworx.desktop
 
+import org.folderworx.vfs.moveOver
 import org.folderworx.search.FileIndex
 import org.folderworx.search.Filter
 import org.folderworx.search.NameQuery
@@ -7,6 +8,7 @@ import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import org.folderworx.vfs.Location
 import org.folderworx.vfs.Vfs
+import org.folderworx.vfs.localFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -66,7 +68,7 @@ class HomeIndex(private val vfs: Vfs, private val store: File, private val roots
         }
         try {
             val t = Table()
-            for (r in roots()) if (r != "/") scan(t, File(r).toPath())
+            for (r in roots()) if (r != "/") scan(t, localFile(r).toPath())
             table = t
             madeAt = System.currentTimeMillis()
             runCatching { save(t) }
@@ -76,8 +78,8 @@ class HomeIndex(private val vfs: Vfs, private val store: File, private val roots
     }
 
     private fun scan(t: Table, root: Path) {
-        val others = roots().map { File(it).toPath() }.filter { it != root }.toSet()
-        val pending = ArrayDeque(listOf(root to t.add(root.toString().toByteArray(), -1, 0)))
+        val others = roots().map { localFile(it).toPath() }.filter { it != root }.toSet()
+        val pending = ArrayDeque(listOf(root to t.add(Location.local(root.toString()).path.toByteArray(), -1, 0)))
         while (true) {
             val (dir, at) = pending.removeFirstOrNull() ?: return
             try {
@@ -85,9 +87,11 @@ class HomeIndex(private val vfs: Vfs, private val store: File, private val roots
                     for (p in s) {
                         val name = p.fileName.toString()
                         if (name.startsWith(".") || t.count >= LIMIT) continue
-                        val a = runCatching { Files.readAttributes(p, BasicFileAttributes::class.java, NOFOLLOW_LINKS) }.getOrNull() ?: continue
+                        val a = runCatching { Files.readAttributes(p, kind, NOFOLLOW_LINKS) }.getOrNull() ?: continue
+                        // Where Windows programs keep their own things.
+                        if ((a as? java.nio.file.attribute.DosFileAttributes)?.isHidden == true) continue
                         val i = t.add(name.toByteArray(), at, if (a.isDirectory) -1 else a.lastModifiedTime().toMillis())
-                        if (a.isDirectory && name != "node_modules" && p !in others) pending.addLast(p to i)
+                        if (a.isDirectory && !a.isOther && name != "node_modules" && p !in others) pending.addLast(p to i)
                     }
                 }
             } catch (_: IOException) {
@@ -106,7 +110,7 @@ class HomeIndex(private val vfs: Vfs, private val store: File, private val roots
             o.write(t.names, 0, bytes)
             for (k in 0 until t.count) { o.writeInt(t.ends[k]); o.writeInt(t.parents[k]); o.writeLong(t.times[k]) }
         }
-        fresh.renameTo(store)
+        fresh.moveOver(store)
     }
 
     override fun search(q: NameQuery, filter: Filter, hidden: Boolean, limit: Int): List<Entry> {
@@ -141,6 +145,7 @@ class HomeIndex(private val vfs: Vfs, private val store: File, private val roots
 
     private companion object {
         const val VERSION = 1
+        val kind: Class<out BasicFileAttributes> = if (Location.isWindows) java.nio.file.attribute.DosFileAttributes::class.java else BasicFileAttributes::class.java
         const val LIMIT = 3_000_000
         val noise = setOf("node_modules", "build", "target", "__pycache__", "obj", "dist")
     }

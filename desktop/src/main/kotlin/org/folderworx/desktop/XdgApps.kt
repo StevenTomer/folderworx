@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import org.folderworx.integration.Mime
 import org.folderworx.net.Server
 import org.folderworx.ui.AppChoice
-import org.folderworx.ui.Opener
 import org.folderworx.vfs.Entry
 import org.folderworx.vfs.FileKind
 import java.io.File
@@ -103,7 +102,7 @@ class DesktopApp(val id: String, val name: String, val exec: List<String>, val i
 }
 
 /** The programs on this computer, and which of them opens what. */
-class XdgApps : Opener {
+class XdgApps : PcOpener {
     private class Known(val at: Long, val apps: Map<String, DesktopApp>, val defaults: Map<String, List<String>>, val added: Map<String, List<String>>, val removed: Map<String, List<String>>)
     @Volatile private var known: Known? = null
 
@@ -133,6 +132,7 @@ class XdgApps : Opener {
         return Known(System.nanoTime(), apps, lists["Default Applications"].orEmpty(), lists["Added Associations"].orEmpty(), lists["Removed Associations"].orEmpty())
     }
 
+    override fun has(id: String) = app(id) != null
     fun app(id: String) = known().apps[id]
 
     private fun fitting(type: String): List<DesktopApp> {
@@ -161,8 +161,7 @@ class XdgApps : Opener {
         return XdgTypes.family(type).firstNotNullOfOrNull { t -> k.defaults[t]?.firstOrNull { it in k.apps } } ?: fitting(type).firstOrNull()?.id
     }
 
-    /** False if the program is gone or does not start. */
-    fun start(id: String, path: String): Boolean {
+    override fun start(id: String, path: String): Boolean {
         val a = app(id) ?: return false
         var c = a.command(path) ?: return false
         if (a.terminal) c = (terminal() ?: return false) + c

@@ -38,7 +38,7 @@ import java.io.IOException
 
 /** Open on both devices, they find each other. */
 @Composable
-fun DesktopDeviceDialog(model: BrowserModel, radio: LinuxRadio?, close: () -> Unit) {
+fun DesktopDeviceDialog(model: BrowserModel, radio: PcRadio?, close: () -> Unit) {
     val links = model.graph.links
     val scope = rememberCoroutineScope()
     var looking by remember { mutableStateOf(radio != null) }
@@ -46,7 +46,7 @@ fun DesktopDeviceDialog(model: BrowserModel, radio: LinuxRadio?, close: () -> Un
     var calling by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var bluetooth by remember { mutableStateOf<String?>(null) }
-    var near by remember { mutableStateOf(emptyList<LinuxRadio.Near>()) }
+    var near by remember { mutableStateOf(emptyList<Near>()) }
     val question by links.question.collectAsState()
     val arrived by links.arrived.collectAsState()
     val here by links.nearby.collectAsState()

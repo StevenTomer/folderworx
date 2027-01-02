@@ -18,7 +18,7 @@ import java.util.UUID
 class LinuxWifi(
     /** May it leave the network called this, for the device called that? */
     private val ask: (network: String, device: String) -> Boolean,
-) : PrivateWifi {
+) : PcWifi {
     private val bus = Bus()
     private var before: DBusPath? = null
     private var mine: DBusPath? = null
@@ -110,7 +110,7 @@ class LinuxWifi(
     }
 
     /** If the app was ended while on such a network, this goes back to the earlier one. */
-    fun cleanUp() {
+    override fun cleanUp() {
         runCatching {
             val all = bus.now.getRemoteObject(NM, "$ROOT/Settings", NetworkSettings::class.java).ListConnections()
             for (p in all) runCatching {

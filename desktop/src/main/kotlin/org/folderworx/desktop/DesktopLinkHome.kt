@@ -7,6 +7,7 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import org.folderworx.vfs.moveOver
 import org.folderworx.link.Identity
 import org.folderworx.link.LinkHome
 import org.folderworx.net.Vault
@@ -15,7 +16,6 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.math.BigInteger
-import java.net.InetAddress
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.cert.CertificateFactory
@@ -24,14 +24,7 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
 
-class DesktopLinkHome(private val file: File, private val vault: Vault) : LinkHome {
-    override val name: String by lazy {
-        // The name people gave their computer, or else the one it has in the network.
-        runCatching { File("/etc/machine-info").readLines().firstOrNull { it.startsWith("PRETTY_HOSTNAME=") }?.substringAfter('=')?.trim('"')?.ifBlank { null } }.getOrNull()
-            ?: runCatching { File("/etc/hostname").readText().trim().ifBlank { null } }.getOrNull() ?: runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("PC")
-    }
-    override val system get() = "Linux"
-
+class DesktopLinkHome(private val file: File, private val vault: Vault, override val name: String, override val system: String) : LinkHome {
     /** While this is on, closing the window leaves the app running. */
     var staysOn by mutableStateOf(false); private set
     override fun stayOn(on: Boolean) { staysOn = on }
@@ -52,7 +45,7 @@ class DesktopLinkHome(private val file: File, private val vault: Vault) : LinkHo
         DataOutputStream(fresh.outputStream()).use { o ->
             for (b in listOf(c.encoded, vault.seal(pair.private.encoded, TIE))) { o.writeInt(b.size); o.write(b) }
         }
-        fresh.renameTo(file)
+        fresh.moveOver(file)
         return Identity(pair.private, c)
     }
 

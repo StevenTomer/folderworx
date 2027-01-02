@@ -1,5 +1,6 @@
 package org.folderworx.net
 
+import org.folderworx.vfs.moveOver
 import java.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +89,7 @@ class ServerStore(folder: File, val vault: Vault, private val changed: () -> Uni
     private fun replace(file: File, text: String) {
         val fresh = File(file.path + ".new")
         fresh.writeText(text)
-        fresh.renameTo(file)
+        fresh.moveOver(file)
     }
 
     private fun box() = runCatching { JSONObject(secretFile.readText()) }.getOrDefault(JSONObject())
