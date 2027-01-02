@@ -225,7 +225,11 @@ private fun GoToDialog(model: BrowserModel, text: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = close, title = { Text("Go to address") },
-        text = { OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().typeHere(), singleLine = LocalPlatform.current.hasMouse, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { close(); model.goTo(value.text) })) },
+        text = { OutlinedTextField(value, { v ->
+            // A long address may fill several lines, but Enter on a keyboard still means go.
+            if (v.text.count { it == '\n' } == 1 && v.text.length == value.text.length - value.selection.length + 1) { close(); model.goTo(value.text) }
+            else value = if ('\n' in v.text) v.copy(v.text.replace("\n", "")) else v
+        }, Modifier.fillMaxWidth().typeHere(), singleLine = LocalPlatform.current.hasMouse, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { close(); model.goTo(value.text) })) },
         confirmButton = { TextButton({ close(); model.goTo(value.text) }) { Text("Go") } },
         dismissButton = {
             TextButton({ scope.launch { clipboard.setClipEntry(model.graph.platform.clip(value.text)); close() } }) { Text("Copy") }
