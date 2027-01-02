@@ -49,6 +49,7 @@ fun BrowserModel.pressed(k: KeyEvent, shell: Shell): Boolean {
     when (k.key) {
         Key.F5 -> p.pull()
         Key.F2 -> if (p.selection.isNotEmpty()) askRename()
+        Key.F4 -> p.folder?.takeIf { it.isLocal && hasTerminal }?.let(::openTerminal) ?: return false
         Key.F3 -> toggleTwoPanes()
         Key.Escape -> if (p.selection.isNotEmpty() || p.showsHits || typing) p.back() else return false
         Key.Delete -> if (typing) return false else askDelete(p.selected)

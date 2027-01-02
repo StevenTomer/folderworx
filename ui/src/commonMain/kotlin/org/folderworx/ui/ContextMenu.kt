@@ -68,6 +68,7 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
                     entry("Refresh") { pane.pull() }
                     if (folder != null) {
                         entry(if (folder in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(folder) }
+                        if (folder.isLocal && model.hasTerminal) entry("Open in terminal") { model.openTerminal(folder) }
                         entry("Copy address") { copy(folder) }
                         entry("Folder properties") { pane.properties(model, folder) }
                     }
@@ -78,6 +79,7 @@ fun ContextMenu(model: BrowserModel, pane: PaneModel, shell: Shell, prefs: Prefs
                     if (one != null) entry("Open") { model.open(shell, one) }
                     if (one != null && one.isDir) entry("Open in a new tab") { model.openTab(Place.Folder(one.location)) }
                     if (one != null && one.isDir) entry("Open side by side") { model.openBeside(Place.Folder(one.location)) }
+                    if (one != null && one.isDir && one.location.isLocal && model.hasTerminal) entry("Open in terminal") { model.openTerminal(one.location) }
                     if (one != null && files) entry("Open with…") { model.chooseApp(one) }
                     if (one != null && (pane.showsHits || pane.place == Place.Home)) entry("Show in folder") { model.showInFolder(one) }
                     if (one != null && files && FileKind.isBrowsableArchive(one.location.name)) entry("Extract") { model.extractHere(one.location) }

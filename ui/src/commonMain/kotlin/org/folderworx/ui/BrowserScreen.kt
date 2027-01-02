@@ -621,6 +621,7 @@ private fun NormalBar(model: BrowserModel, prefs: Prefs) = Row(Modifier.fillMaxW
         entry("Two folders side by side") { model.toggleTwoPanes() }
         entry("New tab") { model.addTab() }
         entry("Go to address…") { model.askAddress() }
+        if (folder?.isLocal == true && model.hasTerminal) entry("Open in terminal") { model.openTerminal(folder) }
         if (folder != null) {
             entry(if (folder in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(folder) }
             entry("Storage used here") { model.usageAt = folder }

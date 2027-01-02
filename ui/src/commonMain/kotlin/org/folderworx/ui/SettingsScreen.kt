@@ -1,5 +1,9 @@
 package org.folderworx.ui
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -73,6 +77,14 @@ fun SettingsScreen(graph: AppGraph, prefs: Prefs, onClose: () -> Unit) {
         if (graph.platform.hasMouse) line("Open with a single click", "Otherwise one click selects and two open", { set { setSingleClick(!prefs.singleClick) } }) { Switch(prefs.singleClick, { set { setSingleClick(it) } }) }
         line("Forget default apps", if (prefs.openWith.isEmpty()) "None chosen" else prefs.openWith.keys.joinToString { ".$it" }, { set { clearOpenWith() } })
         line("Clear the list of opened files", onClick = { set { clearOpened() } })
+        var terminals by remember { mutableStateOf(emptyList<AppChoice>()) }
+        LaunchedEffect(Unit) { terminals = withContext(Dispatchers.IO) { graph.opener.terminals().orEmpty() } }
+        if (terminals.isNotEmpty()) {
+            line("Terminal", "Opens when you choose “Open in terminal” for a folder, or press F4")
+            FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                terminals.forEach { t -> FilterChip(t.id == prefs.terminal || terminals.size == 1, { set { setTerminal(t.id) } }, { Text(t.label) }) }
+            }
+        }
         prefs.leavesWifi?.let { on ->
             SectionTitle("My other devices")
             line("Private Wi-Fi with a phone", if (on) "Leaves the Wi-Fi network without asking when it has to" else "Never leaves the Wi-Fi network for it", { set { setLeavesWifi(!on) } }) { Switch(on, { set { setLeavesWifi(it) } }) }

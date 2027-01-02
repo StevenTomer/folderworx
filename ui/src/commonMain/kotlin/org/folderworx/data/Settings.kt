@@ -38,6 +38,8 @@ data class Prefs(
     val singleClick: Boolean = false,
     /** On a PC: whether to leave the Wi-Fi network for a private one with a phone. Asked when unset. */
     val leavesWifi: Boolean? = null,
+    /** On a PC: the program that folders open in for typing commands. Asked when unset. */
+    val terminal: String? = null,
     /** Opens here instead of the start screen. */
     val startFolder: Location? = null,
     val favorites: List<Location> = emptyList(),
@@ -60,6 +62,7 @@ class Settings(private val store: DataStore<Preferences>, private val defaultFav
         val dynamic = booleanPreferencesKey("dynamic_color")
         val single = booleanPreferencesKey("single_click")
         val leaves = booleanPreferencesKey("leaves_wifi")
+        val terminal = stringPreferencesKey("terminal")
         val start = stringPreferencesKey("start_folder")
         val favorites = stringPreferencesKey("favorites")
         val opened = stringPreferencesKey("opened")
@@ -76,6 +79,7 @@ class Settings(private val store: DataStore<Preferences>, private val defaultFav
             dynamicColor = p[K.dynamic] ?: true,
             singleClick = p[K.single] ?: false,
             leavesWifi = p[K.leaves],
+            terminal = p[K.terminal],
             startFolder = p[K.start]?.let(Location::parse),
             favorites = p[K.favorites]?.let(::strings)?.mapNotNull(Location::parse) ?: defaultFavorites(),
             opened = p[K.opened]?.let(::decodeOpened).orEmpty(),
@@ -91,6 +95,7 @@ class Settings(private val store: DataStore<Preferences>, private val defaultFav
     suspend fun setDynamicColor(on: Boolean) = store.edit { it[K.dynamic] = on }
     suspend fun setSingleClick(on: Boolean) = store.edit { it[K.single] = on }
     suspend fun setLeavesWifi(on: Boolean?) = store.edit { if (on == null) it.remove(K.leaves) else it[K.leaves] = on }
+    suspend fun setTerminal(app: String) = store.edit { it[K.terminal] = app }
     suspend fun setStartFolder(l: Location?) = store.edit { if (l == null) it.remove(K.start) else it[K.start] = l.toString() }
     suspend fun setFavorites(list: List<Location>) = store.edit { p ->
         p[K.favorites] = JSONArray(list.map { it.toString() }).toString()

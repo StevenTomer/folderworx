@@ -9,6 +9,7 @@ Made for touch, on phones and tablets alike.
   you type. Filter by kind, date and size. The start screen shows recent files, favorites and storage.
 - **Go to an address**: type or paste a path, or an address such as `sftp://server/folder`. On a PC, click the empty part of
   the path or press Ctrl+L.
+- **Terminal** (PC): open any folder in the terminal program of your choice, from its menu or with F4.
 - **Open**: one tap opens a file in its app, including straight from a server or an archive, without copying it first.
   "Open with" can be remembered for each file type.
 - **Servers**: Windows and Samba shares (SMB 2 and 3), SFTP with a password or a private key, FTP with or without

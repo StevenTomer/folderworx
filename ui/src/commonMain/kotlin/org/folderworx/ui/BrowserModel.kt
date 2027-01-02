@@ -68,6 +68,7 @@ sealed interface Dialog {
     data object CompareOptions : Dialog
     data object ConnectDevice : Dialog
     data class ForgetDevice(val id: String) : Dialog
+    data class ChooseTerminal(val apps: List<AppChoice>, val folder: Location) : Dialog
     data class RemoveServer(val server: Server) : Dialog
     /** Without a [server] it is a new one, perhaps with an [address] already typed elsewhere. */
     data class EditServer(val server: Server?, val address: String = "") : Dialog
@@ -314,6 +315,29 @@ open class BrowserModel(val graph: AppGraph) : ViewModel() {
         if (ok) graph.scope.launch { graph.settings.addOpened(e.location) }
         return ok
     }
+
+    val hasTerminal get() = graph.platform.hasMouse
+    private fun terminals() = graph.opener.terminals().orEmpty()
+
+    /** Opens a folder for typing commands. Asks which program to use the first time, or when that one is gone. */
+    fun openTerminal(l: Location) {
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) { terminals() }
+            val app = apps.find { it.id == graph.prefs.value?.terminal } ?: apps.singleOrNull()
+            when {
+                apps.isEmpty() -> say("No terminal program was found on this computer.")
+                app == null -> dialog = Dialog.ChooseTerminal(apps, l)
+                else -> startTerminal(app, l)
+            }
+        }
+    }
+
+    fun terminalChosen(app: AppChoice, folder: Location) {
+        graph.scope.launch { graph.settings.setTerminal(app.id) }
+        startTerminal(app, folder)
+    }
+
+    private fun startTerminal(app: AppChoice, l: Location) { if (!graph.opener.openTerminal(app.id, l.path)) say("${app.label} did not start.") }
 
     fun rememberApp(e: Entry, app: String) {
         if (e.extension.isNotEmpty()) graph.scope.launch { graph.settings.setOpenWith(e.extension, app) }

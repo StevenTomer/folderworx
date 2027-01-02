@@ -45,10 +45,13 @@ class MenuItems(val model: BrowserModel, val copy: (String) -> Unit) {
         entry("Open in a new tab") { model.openTab(p) }
         if (p is Place.Folder) entry("Open side by side") { model.openBeside(p) }
     }
+    /** Commands only work on folders of this computer. */
+    fun terminal(l: Location) { if (l.isLocal && model.hasTerminal) entry("Open in terminal") { model.openTerminal(l) } }
     /** What can be done with any folder, wherever it is shown. */
     fun folder(l: Location, prefs: Prefs, open: () -> Unit = { model.pane.go(Place.Folder(l)) }) {
         entry("Open", action = open)
         elsewhere(Place.Folder(l))
+        terminal(l)
         line()
         copyAddress(l)
         entry(if (l in prefs.favorites) "Remove from favorites" else "Add to favorites") { model.toggleFavorite(l) }

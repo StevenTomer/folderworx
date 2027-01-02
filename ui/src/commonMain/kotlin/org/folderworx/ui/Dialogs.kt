@@ -83,6 +83,7 @@ fun Dialogs(model: BrowserModel, prefs: Prefs, shell: Shell) {
         is Dialog.ConfirmDelete -> DeleteDialog(model, d, close)
         is Dialog.Properties -> PropertiesDialog(model, d.entries, close)
         is Dialog.OpenWith -> OpenWithDialog(model, d, shell, close)
+        is Dialog.ChooseTerminal -> TerminalDialog(model, d, close)
         is Dialog.GoTo -> GoToDialog(model, d.text, close)
         is Dialog.ConfirmTransfer -> TransferDialog(model, d, close)
         Dialog.ViewOptions -> ViewDialog(model, close)
@@ -267,6 +268,30 @@ private fun BatchRenameDialog(model: BrowserModel, d: Dialog.BatchRename, close:
 }
 
 @Composable
+private fun AppLine(app: AppChoice, click: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 52.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    if (app.icon != null) Image(app.icon, null, Modifier.size(36.dp)) else Icon(Icons.Default.Apps, null, Modifier.size(36.dp))
+    Spacer(Modifier.width(14.dp))
+    Text(app.label, style = MaterialTheme.typography.bodyLarge)
+}
+
+@Composable
+private fun TerminalDialog(model: BrowserModel, d: Dialog.ChooseTerminal, close: () -> Unit) = AlertDialog(
+    onDismissRequest = close, title = { Text("Which terminal?") },
+    text = {
+        Column {
+            Text("It will be used from now on. You can change it in the settings.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                d.apps.forEach { a -> AppLine(a) { close(); model.terminalChosen(a, d.folder) } }
+            }
+        }
+    },
+    confirmButton = {}, dismissButton = { TextButton(close) { Text("Cancel") } },
+)
+
+@Composable
 private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, shell: Shell, close: () -> Unit) {
     var always by remember { mutableStateOf(false) }
     val ext = d.entry.extension
@@ -279,17 +304,10 @@ private fun OpenWithDialog(model: BrowserModel, d: Dialog.OpenWith, shell: Shell
                 else if (d.anyType) Text("No app says it can open this type. One of these may still work.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     d.apps.forEach { app ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                close()
-                                if (model.launch(shell, d.entry, app.id)) { if (always) model.rememberApp(d.entry, app.id) }
-                                else model.say("${app.label} could not open this file.")
-                            }.heightIn(min = 52.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (app.icon != null) Image(app.icon, null, Modifier.size(36.dp)) else Icon(Icons.Default.Apps, null, Modifier.size(36.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                        AppLine(app) {
+                            close()
+                            if (model.launch(shell, d.entry, app.id)) { if (always) model.rememberApp(d.entry, app.id) }
+                            else model.say("${app.label} could not open this file.")
                         }
                     }
                 }

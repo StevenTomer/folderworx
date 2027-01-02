@@ -118,6 +118,11 @@ interface Opener {
     fun choices(e: Entry, anyType: Boolean = false): List<AppChoice>
     /** The app the system itself would use without asking, if there is one. */
     fun systemDefault(e: Entry): String?
+
+    /** Programs for typing commands. Null where there is nothing like that. */
+    fun terminals(): List<AppChoice>? = null
+    /** Starts one of them in a folder. False when it is gone or does not start. */
+    fun openTerminal(app: String, path: String) = false
 }
 
 /** Small pictures of files. */

@@ -42,7 +42,7 @@ object XdgTypes {
     }
 }
 
-class DesktopApp(val id: String, val name: String, val exec: List<String>, val icon: String?, val types: Set<String>, val shown: Boolean, val terminal: Boolean, val file: File) {
+class DesktopApp(val id: String, val name: String, val exec: List<String>, val icon: String?, val types: Set<String>, val shown: Boolean, val terminal: Boolean, val file: File, val isTerminal: Boolean = false) {
     /** The command line for one file. Null if this program does not take files. */
     fun command(path: String): List<String>? {
         var used = false
@@ -71,7 +71,7 @@ class DesktopApp(val id: String, val name: String, val exec: List<String>, val i
             m["TryExec"]?.let { t -> if (find(t) == null) return null }
             val lang = Locale.getDefault()
             val name = m["Name[${lang.language}_${lang.country}]"] ?: m["Name[${lang.language}]"] ?: m["Name"] ?: return null
-            DesktopApp(id, unescape(name), words(unescape(m["Exec"] ?: return null)), m["Icon"], m["MimeType"].orEmpty().split(';').filter { it.isNotBlank() }.toSet(), m["NoDisplay"] != "true", m["Terminal"] == "true", f)
+            DesktopApp(id, unescape(name), words(unescape(m["Exec"] ?: return null)), m["Icon"], m["MimeType"].orEmpty().split(';').filter { it.isNotBlank() }.toSet(), m["NoDisplay"] != "true", m["Terminal"] == "true", f, "TerminalEmulator" in m["Categories"].orEmpty().split(';'))
         }.getOrNull()
 
         fun find(program: String): File? = if (program.startsWith("/")) File(program).takeIf { it.canExecute() } else System.getenv("PATH").orEmpty().split(':').map { File(it, program) }.find { it.isFile && it.canExecute() }
@@ -168,14 +168,48 @@ class XdgApps : Opener {
         return run(c, File(path).parentFile)
     }
 
+    override fun terminals(): List<AppChoice> {
+        val l = known().apps.values.filter { it.isTerminal && it.shown && it.exec.isNotEmpty() && program(it) !in ELSEWHERE }.sortedBy { it.name.lowercase() }
+        // Several are just called "Terminal".
+        return l.map { a -> AppChoice(a.id, if (l.count { it.name == a.name } > 1) "${a.name} (${program(a)})" else a.name, a.icon?.let(AppIcons::find)) }
+    }
+
+    override fun openTerminal(app: String, path: String): Boolean = run(inFolder((app(app) ?: return false).exec, path), File(path))
+
     private fun terminal(): List<String>? = listOf(listOf("xdg-terminal-exec"), listOf("gnome-terminal", "--"), listOf("ptyxis", "--"), listOf("konsole", "-e"), listOf("xfce4-terminal", "-x"), listOf("x-terminal-emulator", "-e"), listOf("xterm", "-e"))
         .find { DesktopApp.find(it[0]) != null }
 
     companion object {
         const val OWN = "folderworx.desktop"
 
+        private fun program(a: DesktopApp) = a.exec[0].substringAfterLast('/')
+        /** They only show a window that is already there, or start another one of these. */
+        private val ELSEWHERE = setOf("yakuake", "guake", "tilda", "exo-open")
+
+        /** Most start where they are told to by their own option. Without it, one that is already running would use its own folder. */
+        fun inFolder(exec: List<String>, path: String): List<String> {
+            val c = exec.filter { !Regex("%[a-zA-Z]").matches(it) }
+            return when (c[0].substringAfterLast('/')) {
+                "terminator", "gnome-terminal", "xfce4-terminal", "mate-terminal", "tilix", "lxterminal", "foot", "ghostty", "kgx" -> c + "--working-directory=$path"
+                "ptyxis" -> c.filter { it != "--new-window" } + listOf("--new-window", "--working-directory=$path")
+                "konsole", "qterminal" -> c + listOf("--workdir", path)
+                "alacritty" -> c + listOf("--working-directory", path)
+                "kitty" -> c + "--directory=$path"
+                "wezterm" -> listOf(c[0], "start", "--cwd", path)
+                else -> c
+            }
+        }
+
+        /** What only this app needs to find its own parts must not reach other programs. */
+        fun clean(env: MutableMap<String, String>, own: String = System.getProperty("java.home")) {
+            env.keys.removeAll { it.startsWith("_JPACKAGE") }
+            val root = File(own).parentFile?.parent ?: return
+            val rest = env["LD_LIBRARY_PATH"]?.split(':')?.filter { it.isNotEmpty() && !it.startsWith("$root/") } ?: return
+            if (rest.isEmpty()) env.remove("LD_LIBRARY_PATH") else env["LD_LIBRARY_PATH"] = rest.joinToString(":")
+        }
+
         fun run(command: List<String>, at: File? = null): Boolean = try {
-            ProcessBuilder(command).directory(at?.takeIf { it.isDirectory } ?: File(Folders.home)).redirectErrorStream(true)
+            ProcessBuilder(command).apply { clean(environment()) }.directory(at?.takeIf { it.isDirectory } ?: File(Folders.home)).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectInput(ProcessBuilder.Redirect.from(File("/dev/null"))).start()
             true
         } catch (_: IOException) {

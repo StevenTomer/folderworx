@@ -188,6 +188,17 @@ class ScreenTest {
         assertEquals("s1", ui { model.pane.folder?.authority })
     }
 
+    /** Only asks and remembers; nothing is started here. */
+    @Test fun whichTerminal() {
+        start()
+        click("Documents", button = PointerButton.Secondary); assertTrue(ui { text("Open in terminal") != null }); key(Key.Escape)
+        ui { model.dialog = org.folderworx.ui.Dialog.ChooseTerminal(listOf("a.desktop" to "Terminator", "b.desktop" to "Konsole").map { org.folderworx.ui.AppChoice(it.first, it.second, null) }, Location.local(home.path)) }
+        until("the question") { text("Which terminal?") != null }; shot("terminal")
+        click("Terminator"); until("remembered") { graph.prefs.value?.terminal == "a.desktop" }
+        until("that it is not there") { text("Terminator did not start.") != null }
+        ui { model.settings = true }; settle(); shot("terminal-settings")
+    }
+
     @Test fun textFieldMenu() {
         dark = true; start()
         key(Key.L, ctrl = true); until("the field") { model.inAddress }
