@@ -178,7 +178,11 @@ class XdgApps : Opener {
     override fun openTerminal(app: String, path: String): Boolean = run(inFolder((app(app) ?: return false).exec, path), File(path))
 
     override val hasSsh get() = DesktopApp.find("ssh") != null
-    override fun openSsh(app: String, server: Server, path: String?): Boolean = run(running((app(app) ?: return false).exec, ssh(server, path)))
+    override fun openSsh(app: String, server: Server, path: String?): Boolean {
+        val exec = (app(app) ?: return false).exec
+        val f = try { scriptFile(ssh(server, path)) } catch (_: IOException) { return false }
+        return run(running(exec, listOf("sh", f.path))).also { if (!it) f.delete() }
+    }
 
     private fun terminal(): List<String>? = listOf(listOf("xdg-terminal-exec"), listOf("gnome-terminal", "--"), listOf("ptyxis", "--"), listOf("konsole", "-e"), listOf("xfce4-terminal", "-x"), listOf("x-terminal-emulator", "-e"), listOf("xterm", "-e"))
         .find { DesktopApp.find(it[0]) != null }
@@ -222,11 +226,17 @@ class XdgApps : Opener {
         private fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
         /** Signs in and goes to the folder. Where that can't be entered, there is still a shell, in the person's own folder. */
-        fun ssh(s: Server, path: String?): List<String> {
-            val there = if (path == null) emptyList() else listOf("cd ${quote(path)}; exec \"\$SHELL\" -l")
+        fun ssh(s: Server, path: String?): String {
+            val c = listOf("ssh", "-t", "-p", "${s.port}") + (if (s.user.isEmpty()) emptyList() else listOf("-l", s.user)) + listOf("--", s.host) +
+                if (path == null) emptyList() else listOf("cd ${quote(path)}; exec \"\$SHELL\" -l")
             // 255 is ssh's own way to say that it did not work. The window would close before anybody could read why.
-            return listOf("sh", "-c", "ssh \"$@\"; [ $? -ne 255 ] || { printf '\\nPress Enter to close this window. '; read -r x; }", "ssh", "-t", "-p", "${s.port}") +
-                (if (s.user.isEmpty()) emptyList() else listOf("-l", s.user)) + listOf("--", s.host) + there
+            return "rm -f -- \"$0\"\n${c.joinToString(" ", transform = ::quote)}\n[ $? -ne 255 ] || { printf '\\nPress Enter to close this window. '; read -r x; }\n"
+        }
+
+        /** Terminals change what is special on a command line, such as "$", each in its own way. In a file, nothing happens to it. The script removes it. */
+        private fun scriptFile(text: String): File {
+            val dir = System.getenv("XDG_RUNTIME_DIR")?.let(::File)?.takeIf { it.isDirectory && it.canWrite() } ?: Folders.cache.also { it.makePrivateFolder() }
+            return java.nio.file.Files.createTempFile(dir.toPath(), "folderworx-", ".sh").toFile().apply { writeText(text) }
         }
 
         /** What only this app needs to find its own parts must not reach other programs. */

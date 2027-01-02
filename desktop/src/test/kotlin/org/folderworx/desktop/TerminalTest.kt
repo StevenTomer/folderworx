@@ -26,12 +26,14 @@ class TerminalTest {
         val dir = tmp.newFolder("it's \"a\" \$(touch y) folder")
         val bin = tmp.newFolder("bin")
         File(bin, "ssh").apply { writeText("#!/bin/sh\nprintf '%s\\n' \"\$@\" > args\nfor a; do :; done\nSHELL=/bin/pwd; export SHELL\nexec sh -c \"\${a% -l}\" > out\n"); setExecutable(true) }
-        val command = XdgApps.ssh(s, dir.path)
-        ProcessBuilder(command).directory(tmp.root).apply { environment().let { it["PATH"] = "${bin.path}:${it["PATH"]}" } }.start().waitFor()
+        val script = tmp.newFile("s.sh").apply { writeText(XdgApps.ssh(s, dir.path)) }
+        ProcessBuilder("sh", script.path).directory(tmp.root).apply { environment().let { it["PATH"] = "${bin.path}:${it["PATH"]}" } }.start().waitFor()
         assertEquals(dir.path, File(tmp.root, "out").readText().trim())
         assertEquals(listOf("-t", "-p", "2222", "-l", "me", "--", "-oProxyCommand=touch x"), File(tmp.root, "args").readLines().take(7))
         assertFalse(File(tmp.root, "y").exists() || File(tmp.root, "x").exists())
-        assertEquals("-oProxyCommand=touch x", XdgApps.ssh(s, null).last())
+        assertFalse("it is gone", script.exists())
+        assertFalse("cd" in XdgApps.ssh(s, null))
+        val command = listOf("sh", "/it's a \$file")
         // In one piece, it has to come apart the same way.
         val whole = XdgApps.running(listOf("tilix"), command)
         assertEquals("-e", whole[1])
