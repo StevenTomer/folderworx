@@ -15,7 +15,7 @@ function Try-Start($exe, $name) {
   $p = Start-Process $exe -PassThru
   for ($n = 0; $n -lt 60 -and -not $p.HasExited -and $p.MainWindowHandle -eq 0; $n++) { Start-Sleep 1; $p.Refresh() }
   Start-Sleep 5; Shot $name; $p.Refresh()
-  Check "$name runs and has a window: '$($p.MainWindowTitle)'" (-not $p.HasExited -and $p.MainWindowHandle -ne 0)
+  Check "$name runs and has a window: '$($p.MainWindowTitle)'" (-not $p.HasExited -and $p.MainWindowHandle -ne 0) | Out-Host
   $p
 }
 function Setup { $p = Start-Process (Get-Item build\packages\*-setup.exe).FullName '/S' -PassThru -Wait; $p.ExitCode }
